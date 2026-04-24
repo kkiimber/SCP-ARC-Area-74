@@ -39,7 +39,7 @@ const locations = [
     
     { id: 25, name: "Казармы СБ", floor: 1, coordinates: { x: 377, y: 466 }, description: " ", category: "common" },
     { id: 26, name: "Казармы ТГ", floor: 1, coordinates: { x: 544, y: 560 }, description: " ", category: "common" },
-    { id: 27, name: "Кабинет НСС", floor: 1, coordinates: { x: 560, y: 659 }, description: " ", category: "common" },
+    { id: 27, name: "Кабинет НС", floor: 1, coordinates: { x: 560, y: 659 }, description: " ", category: "common" },
     { id: 28, name: "Комната допроса", floor: 1, coordinates: { x: 583, y: 586 }, description: " ", category: "common" },
     
     { id: 29, name: "LCZ - HCZ-A №1", floor: 1, coordinates: { x: 292, y: 442 }, description: " ", category: "checkpoint" },
