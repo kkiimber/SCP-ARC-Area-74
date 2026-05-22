@@ -1,35 +1,42 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ru">
 <head>
-    <meta name="yandex-verification" content="f001340caa1c2eb2" />
-    <meta name="google-site-verification" content="29jYQH7I-XijMOI_iNyQybPdSZh3rv32svQrSun9Cpk" />
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Интерактивная карта SCP ARC Area-74 v4et</title>
     <link rel="icon" href="site-logo.png" type="image/x-icon">
     <link rel="stylesheet" href="css/style.css">
+    <meta name="google-site-verification" content="29jYQH7I-XijMOI_iNyQybPdSZh3rv32svQrSun9Cpk" />
 </head>
 <body>
     <div id="map-container">
         <!-- Контейнеры для каждого этажа будут созданы динамически -->
     </div>
     
-    <!-- Обновленный заголовок -->
+    <!-- Кнопка информации -->
     <header class="new-header">
-        <div class="author-container">
-            <a target="_blank" class="author-link">
-                <img src="info.svg" alt="Author">
-            </a>
-            <div class="author-popup">
-                <div class="popup-content">
-                    <p class="popup-title">Карта создана для <a href="https://steamcommunity.com/groups/eternitygam1ng" target="_blank" class="popup-title-a">SCP-RP Etern1tyGaming</a></p>
-                    <p class="popup-line"><span class="popup-label">Автор:</span> <a href="https://steamcommunity.com/id/kkiimber/" target="_blank" class="popup-line-a">Just</a></p>
-                    <p class="popup-line">Если вы нашли баг или у вас есть предложения по улучшению – Discord:</p>
-                    <p class="popup-discord">@kkiimber</p>
-                </div>
+        <button class="author-link" id="info-btn" aria-label="Информация">
+            <img src="info.svg" alt="Info">
+        </button>
+    </header>
+
+    <!-- Модальное окно информации -->
+    <div id="info-overlay" class="info-overlay" aria-hidden="true">
+        <div class="info-modal" role="dialog" aria-modal="true">
+            <button class="info-modal-close" id="info-close" aria-label="Закрыть">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+                    <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+            </button>
+            <div class="popup-content">
+                <p class="popup-title">Карта создана специально для <a href="https://steamcommunity.com/groups/eternitygam1ng" target="_blank" class="popup-title-a">Etern1tyGaming SCP-RP</a></p>
+                <p class="popup-line"><span class="popup-label">Автор:</span> <a href="https://steamcommunity.com/id/kkiimber/" target="_blank" class="popup-line-a">Just</a></p>
+                <p class="popup-line">Карта создана сообществом, создатели сервера не несут за неё ответственности.</p>
+                <p class="popup-line">Если вы нашли баг или у вас есть предложения по улучшению – Discord:</p>
+                <p class="popup-discord">@kkiimber</p>
             </div>
         </div>
-    </header>
+    </div>
 
     <!-- Новая панель навигации -->
     <div id="locations-panel" class="new-panel">
@@ -81,7 +88,7 @@
     <div id="zoom-controls">
         <button class="zoom-btn" id="zoom-in">+</button>
         <button class="zoom-btn" id="zoom-out">-</button>
-        <div id="zoom-level" class="zoom-btn">10%</div>
+        <div id="zoom-level" class="zoom-btn">--</div>
     </div>
     
     <div id="floor-controls">
@@ -100,9 +107,22 @@
     </div>
 
     <div id="version-info">
-        V 2.1.3
+        V 2.2.0
     </div>
 
+
+    <!-- Уведомление при запуске -->
+    <div id="location-notice" class="location-notice">
+        <svg class="location-notice-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+        </svg>
+        <span class="location-notice-text"><b>На карте не отображается ваше местоположение</b></span>
+        <button class="location-notice-close" id="notice-close" aria-label="Закрыть">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+                <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+        </button>
+    </div>
     <script src="js/script.js"></script>
 </body>
 </html>

@@ -57,6 +57,9 @@ body {
     width: 100%;
     height: 100vh;
     overflow: hidden;
+    /* contain: layout — только layout изолируем, не paint.
+     * contain: strict мешал opacity-переходам между этажами. */
+    contain: layout;
 }
 
 .floor-container {
@@ -65,19 +68,42 @@ body {
     left: 0;
     width: 100%;
     height: 100%;
-    display: none;
+    /* Управляем видимостью через opacity+visibility, не display.
+     * display:none убирает элемент из render tree и сбрасывает GPU-слой.
+     * visibility:hidden сохраняет геометрию и GPU-слой — переключение мгновенное
+     * и без reflow. Начальное состояние выставляется в JS через initFloorContainers. */
     opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
     transition: opacity 0.5s ease-in-out;
 }
 
 .floor-container.active {
-    display: block;
     opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
 }
 
 .floor-svg {
+    position: absolute;
+    top: 0;
+    left: 0;
     width: 100%;
     height: 100%;
+    /* Каждый SVG-слой не должен создавать собственный stacking context */
+    pointer-events: none;
+}
+
+.map-transform-wrapper {
+    position: absolute;
+    top: 0;
+    left: 0;
+    /* Размер задаётся через JS (MAP_SIZE x MAP_SIZE).
+     * Нет translateZ/will-change — браузер не создаёт compositing layer
+     * с фиксированной растеризацией. SVG перерисовывается векторно
+     * при каждом изменении scale → качество идеальное при любом зуме.
+     * will-change включается через JS только во время drag. */
+    transform-origin: 0 0;
 }
 
 /* Новые стили для обновленного дизайна */
@@ -673,83 +699,100 @@ input:checked + .toggle-slider:before {
 
 /* Обновленный заголовок */
 .new-header {
-    position: absolute;
+    position: fixed;
     top: 0;
     right: 0;
-    z-index: 100;
-    padding: 10px 10px;
+    z-index: 300;
+    padding: 10px;
 }
 
+/* Кнопка информации */
 .author-link {
-    width: 32px;
-    height: 32px;
+    width: 34px;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(27, 11, 24, 0.85);
+    border: 1px solid rgba(250, 0, 90, 0.35);
+    border-radius: 8px;
+    cursor: pointer;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    transition: border-color 0.2s, background 0.2s;
+    padding: 0;
+}
+.author-link:hover {
+    border-color: rgba(250, 0, 90, 0.7);
+    background: rgba(27, 11, 24, 0.95);
+}
+.author-link img {
+    width: 18px;
+    height: 18px;
+    object-fit: contain;
     display: block;
 }
 
-.author-link img {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-}
-
-.author-container {
-    position: relative;
-    display: inline-block;
-}
-
-.author-popup {
-    position: absolute;
-    top: 100%;
-    right: 0;
-    margin-top: 10px;
-    background: rgba(27, 11, 24, 0.98);
-    border: 1px solid rgba(250, 0, 90, 0.5);
-    border-radius: 8px;
-    padding: 15px;
-    min-width: 300px;
-    max-width: 320px;
+/* ── Оверлей (затемнение фона) ── */
+.info-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 500;
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
     opacity: 0;
     visibility: hidden;
-    transform: translateY(-5px);
-    transition: all 0.3s ease;
-    z-index: 200;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5), 0 0 15px rgba(250, 0, 90, 0.2);
+    transition: opacity 0.25s ease, visibility 0.25s ease;
 }
-
-.author-popup::before {
-    content: '';
-    position: absolute;
-    top: -8px;
-    right: 20px;
-    width: 0;
-    height: 0;
-    border-left: 8px solid transparent;
-    border-right: 8px solid transparent;
-    border-bottom: 8px solid rgba(250, 0, 90, 0.5);
-    display: none !important;
-    content: none !important;
-}
-
-.author-popup::after {
-    content: '';
-    position: absolute;
-    top: -7px;
-    right: 20px;
-    width: 0;
-    height: 0;
-    border-left: 8px solid transparent;
-    border-right: 8px solid transparent;
-    border-bottom: 8px solid rgba(27, 11, 24, 0.98);
-    display: none !important;
-    content: none !important;
-}
-
-.author-container:hover .author-popup {
+.info-overlay.active {
     opacity: 1;
     visibility: visible;
-    transform: translateY(0);
+}
+
+/* ── Модальное окно ── */
+.info-modal {
+    position: relative;
+    background: rgba(27, 11, 24, 0.98);
+    border: 1px solid rgba(250, 0, 90, 0.45);
+    border-radius: 12px;
+    padding: 28px 32px 24px;
+    width: min(480px, calc(100vw - 40px));
+    box-shadow: 0 8px 40px rgba(0,0,0,0.6), 0 0 24px rgba(250, 0, 90, 0.15);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    transform: scale(0.95) translateY(8px);
+    transition: transform 0.25s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.info-overlay.active .info-modal {
+    transform: scale(1) translateY(0);
+}
+
+/* Кнопка закрытия */
+.info-modal-close {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    width: 30px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 6px;
+    cursor: pointer;
+    color: rgba(255,255,255,0.5);
+    transition: color 0.15s, background 0.15s, border-color 0.15s;
+    padding: 0;
+}
+.info-modal-close:hover {
+    color: rgba(255,255,255,0.9);
+    background: rgba(255,255,255,0.1);
+    border-color: rgba(255,255,255,0.2);
 }
 
 .popup-content {
@@ -814,4 +857,64 @@ input:checked + .toggle-slider:before {
     user-select: text;
     -webkit-user-select: text;
     cursor: text;
+}
+
+/* ── Уведомление при запуске ──────────────────────────────── */
+.location-notice {
+    position: fixed;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 600;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px 9px 14px;
+    background: rgba(27, 11, 24, 0.95);
+    border: 1px solid rgba(250, 0, 90, 0.3);
+    border-radius: 10px;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 4px 20px rgba(0,0,0,0.5), 0 0 12px rgba(250, 0, 90, 0.1);
+    animation: notice-in 0.35s cubic-bezier(0.34,1.56,0.64,1) both;
+    white-space: nowrap;
+    max-width: calc(100vw - 32px);
+}
+
+@keyframes notice-in {
+    from { opacity: 0; transform: translateX(-50%) translateY(-12px) scale(0.96); }
+    to   { opacity: 1; transform: translateX(-50%) translateY(0)      scale(1);   }
+}
+
+.location-notice-icon {
+    flex-shrink: 0;
+    color: rgba(250, 0, 90, 0.7);
+}
+
+.location-notice-text {
+    font-size: 13px;
+    color: rgba(255,255,255,0.8);
+    font-family: inherit;
+    letter-spacing: 0.01em;
+}
+
+.location-notice-close {
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 5px;
+    color: rgba(255,255,255,0.4);
+    cursor: pointer;
+    transition: color 0.15s, background 0.15s, border-color 0.15s;
+    padding: 0;
+}
+.location-notice-close:hover {
+    color: rgba(255,255,255,0.85);
+    background: rgba(255,255,255,0.1);
+    border-color: rgba(255,255,255,0.15);
 }

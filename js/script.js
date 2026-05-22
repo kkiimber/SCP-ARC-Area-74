@@ -39,7 +39,7 @@ const locations = [
     
     { id: 25, name: "Казармы СБ", floor: 1, coordinates: { x: 377, y: 466 }, description: " ", category: "common" },
     { id: 26, name: "Казармы ТГ", floor: 1, coordinates: { x: 544, y: 560 }, description: " ", category: "common" },
-    { id: 27, name: "Кабинет НС", floor: 1, coordinates: { x: 560, y: 659 }, description: " ", category: "common" },
+    { id: 27, name: "Кабинет ДЗ", floor: 1, coordinates: { x: 560, y: 659 }, description: " ", category: "common" },
     { id: 28, name: "Комната допроса", floor: 1, coordinates: { x: 583, y: 586 }, description: " ", category: "common" },
     
     { id: 29, name: "LCZ - HCZ-A №1", floor: 1, coordinates: { x: 292, y: 442 }, description: " ", category: "checkpoint" },
@@ -104,6 +104,26 @@ let containerSize = { width: 0, height: 0 };
 let activeMarkers = new Map();
 let activePopup = null;
 
+// Кэш DOM-элементов трансформируемых обёрток (заполняется при initFloorContainers)
+// Ключ: строка floor, значение: div-обёртка с will-change: transform
+const floorWrappers = new Map();
+
+// ID pending RAF-запроса для drag (чтобы не накапливать лишние кадры)
+let dragRafId = null;
+
+// MAP_SIZE — размер виртуального холста карты в пикселях.
+// SVG (<img>) рендерится именно в этом разрешении при CSS scale=1.
+// Это гарантирует высокое качество при любом приближении —
+// браузер масштабирует уже высококачественный растр, а не мелкий.
+// 4000px = достаточно для зума до x5 без потери чёткости.
+// MAP_SIZE: размер виртуального холста. 2000px = баланс между
+// качеством при зуме и размером GPU-текстуры при отдалении.
+const MAP_SIZE = 2000;
+let MIN_SCALE = 0.05;    // задаётся динамически в resetViewToCenter = fitScale
+const MAX_SCALE = 50.0;  // максимальный зум
+const ZOOM_SENSITIVITY = 0.12;
+let baseScale = 1; // масштаб при котором карта вписана в экран (= 5% в шкале)
+
 // Новое состояние
 let searchQuery = '';
 let isPanelOpen = true;
@@ -160,17 +180,11 @@ function init() {
         const rect = mapContainer.getBoundingClientRect();
         const mouseX = e.clientX - rect.left;
         const mouseY = e.clientY - rect.top;
-        
-        // Calculate coordinates in SVG coordinate system
-        const currentSvg = document.querySelector(`.floor-container[data-floor="${currentFloor}"] .default-design`);
-        if (!currentSvg) return;
-        
-        const pt = currentSvg.createSVGPoint();
-        pt.x = mouseX;
-        pt.y = mouseY;
-        const svgP = pt.matrixTransform(currentSvg.getScreenCTM().inverse());
-        
-        coordinatesDisplay.textContent = `X: ${Math.round(svgP.x)}, Y: ${Math.round(svgP.y)}`;
+
+        const svgCoords = screenToSVG(mouseX, mouseY, currentFloor);
+        if (svgCoords) {
+            coordinatesDisplay.textContent = `X: ${Math.round(svgCoords.x)}, Y: ${Math.round(svgCoords.y)}`;
+        }
     });
 
     mapOverlay.addEventListener('mousedown', (e) => {
@@ -188,8 +202,8 @@ function init() {
     // Zoom with mouse wheel
     mapContainer.addEventListener('wheel', handleWheel, { passive: false });
     
-    // Update zoom level display
-    zoomLevel.textContent = `${Math.round(currentTransform.scale * 10)}%`;
+    // Центрируем карту при старте
+    resetViewToCenter();
     
     // Handle window resize
     window.addEventListener('resize', handleResize);
@@ -233,37 +247,32 @@ function switchDesignWithAnimation() {
 // Анимированное переключение этажа
 function switchFloorWithAnimation(newFloor) {
     if (floorTransitionInProgress) return;
-    
     floorTransitionInProgress = true;
-    
+
     const currentFloorContainer = document.querySelector(`.floor-container[data-floor="${currentFloor}"]`);
     const newFloorContainer = document.querySelector(`.floor-container[data-floor="${newFloor}"]`);
-    
+
     if (!currentFloorContainer || !newFloorContainer) {
         floorTransitionInProgress = false;
         return;
     }
-    
-    // Показываем новый этаж поверх текущего
-    newFloorContainer.style.display = 'block';
+
+    // Новый этаж уже имеет актуальный transform (applyTransform обновляет все wrapper-ы).
+    // Просто переключаем opacity — никаких display:none/block, никакого reflow.
     newFloorContainer.style.zIndex = '2';
     currentFloorContainer.style.zIndex = '1';
-    
-    // Запускаем анимацию
+    newFloorContainer.style.opacity = '1';
+    newFloorContainer.style.visibility = 'visible';
+    newFloorContainer.style.pointerEvents = 'auto';
+    newFloorContainer.classList.add('active');
+
     setTimeout(() => {
-        newFloorContainer.classList.add('active');
+        currentFloorContainer.style.opacity = '0';
+        currentFloorContainer.style.visibility = 'hidden';
+        currentFloorContainer.style.pointerEvents = 'none';
         currentFloorContainer.classList.remove('active');
-    }, 10);
-    
-    // После завершения анимации скрываем старый этаж и обновляем состояние
-    setTimeout(() => {
-        currentFloorContainer.style.display = 'none';
         currentFloor = newFloor;
         floorTransitionInProgress = false;
-        applyTransform();
-        
-        // Обновляем маркеры если они есть
-        updateMarkerSizes();
     }, 500);
 }
 
@@ -274,6 +283,51 @@ function initNewUI() {
     setupCategories();
     setupHotkeys();
     updatePanelHandlers();
+    setupInfoModal();
+    setupNotice();
+}
+
+// ── Модальное окно информации ──────────────────────────────
+function setupInfoModal() {
+    const btn     = document.getElementById('info-btn');
+    const overlay = document.getElementById('info-overlay');
+    const close   = document.getElementById('info-close');
+    if (!btn || !overlay) return;
+
+    function openModal() {
+        overlay.classList.add('active');
+        overlay.setAttribute('aria-hidden', 'false');
+        close && close.focus();
+    }
+    function closeModal() {
+        overlay.classList.remove('active');
+        overlay.setAttribute('aria-hidden', 'true');
+    }
+
+    btn.addEventListener('click', openModal);
+    close && close.addEventListener('click', closeModal);
+
+    // Клик по затемнённому фону (вне модала) — закрывает
+    overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) closeModal();
+    });
+
+    // Escape — закрывает
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && overlay.classList.contains('active')) closeModal();
+    });
+}
+
+// ── Уведомление при запуске ────────────────────────────────
+function setupNotice() {
+    const notice = document.getElementById('location-notice');
+    const close  = document.getElementById('notice-close');
+    if (!notice || !close) return;
+    close.addEventListener('click', () => {
+        notice.style.opacity = '0';
+        notice.style.transition = 'opacity 0.2s ease';
+        setTimeout(() => { notice.style.display = 'none'; }, 200);
+    });
 }
 
 // Инициализация новой панели
@@ -444,17 +498,28 @@ function updateCategoryDisplay(category) {
     }
 }
 
+// Центрирование карты в контейнере при старте / после resize
+// Карта (MAP_SIZE x MAP_SIZE) вписывается в контейнер с небольшим отступом
+function resetViewToCenter() {
+    const cw = mapContainer.clientWidth;
+    const ch = mapContainer.clientHeight;
+    // fitScale: карта точно вписывается в экран
+    const fitScale = Math.min(cw / MAP_SIZE, ch / MAP_SIZE);
+    // baseScale и MIN_SCALE = fitScale: минимальный зум = карта целиком в экране
+    baseScale = fitScale;
+    MIN_SCALE = fitScale;
+    currentTransform.scale = fitScale;
+    currentTransform.x = (cw - MAP_SIZE * fitScale) / 2;
+    currentTransform.y = (ch - MAP_SIZE * fitScale) / 2;
+    applyTransform();
+    zoomLevel.textContent = '5%'; // стартовый зум всегда 5%
+}
+
 // Сброс вида
 function resetView() {
     if (isAnimating) return;
-    
-    currentTransform.x = 0;
-    currentTransform.y = 0;
-    currentTransform.scale = 1;
-    
-    applyTransform();
-    zoomLevel.textContent = '10%';
-    
+    resetViewToCenter();
+    zoomLevel.textContent = `${Math.round(currentTransform.scale / baseScale * 5)}%`;
     // Убираем все временные маркеры
     removeAllTemporaryMarkers();
 }
@@ -546,79 +611,152 @@ function handleResize() {
 // Create floor containers with inline SVG
 function initFloorContainers() {
     mapContainer.innerHTML = '';
+    floorWrappers.clear();
     
     Object.keys(svgImages).forEach(floor => {
         const container = document.createElement('div');
         container.className = 'floor-container';
         container.dataset.floor = floor;
-        container.style.position = 'absolute';
-        container.style.top = '0';
-        container.style.left = '0';
-        container.style.width = '100%';
-        container.style.height = '100%';
-        container.style.display = 'none';
+        container.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;opacity:0;visibility:hidden;pointer-events:none;transition:opacity 0.5s ease-in-out;';
+        
+        // ОПТИМИЗАЦИЯ: единый div-обёртка для трансформаций.
+        // Transform применяется к div, а не к SVG — браузер выносит его на отдельный
+        // GPU-слой и двигает без перерисовки содержимого (compositing вместо painting).
+        const wrapper = document.createElement('div');
+        wrapper.className = 'map-transform-wrapper';
+        // will-change заранее сообщает браузеру, что элемент будет трансформироваться —
+        // GPU-слой создаётся сразу, а не в момент первого движения.
+        // wrapper имеет фиксированный размер MAP_SIZE — SVG растеризуется
+        // в этом разрешении. Начальное положение выставляется в resetViewToCenter().
+        // transform:translateZ(0) — помещает wrapper на отдельный compositor-слой
+        // без растеризации в фиксированную текстуру (в отличие от will-change:transform).
+        // Браузер сам выбирает разрешение текстуры под текущий scale — качество не теряется.
+        wrapper.style.cssText = `position:absolute;top:0;left:0;width:${MAP_SIZE}px;height:${MAP_SIZE}px;transform-origin:0 0;`;
         
         // Создаем два слоя для дизайнов
         const defaultSvg = createFloorSVG(floor, 'default');
         const alternativeSvg = createFloorSVG(floor, 'alternative');
         
-        container.appendChild(defaultSvg);
-        container.appendChild(alternativeSvg);
+        wrapper.appendChild(defaultSvg);
+        wrapper.appendChild(alternativeSvg);
+        container.appendChild(wrapper);
         mapContainer.appendChild(container);
+        
+        // Кэшируем ссылку на обёртку — querySelectorAll в каждом кадре не нужен
+        floorWrappers.set(floor, wrapper);
     });
     
     // Add overlay
     const overlay = document.createElement('div');
     overlay.id = 'map-overlay';
-    overlay.style.position = 'absolute';
-    overlay.style.top = '0';
-    overlay.style.left = '0';
-    overlay.style.width = '100%';
-    overlay.style.height = '100%';
-    overlay.style.zIndex = '10';
+    overlay.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;z-index:10;cursor:grab;';
     mapContainer.appendChild(overlay);
     
     // Show default floor
     showFloor(currentFloor);
 }
 
-// Вспомогательная функция для создания SVG
+// Создание слоя карты.
+// Используем один SVG-элемент с двумя <image> внутри:
+// - backgroundImage: сама карта (src = файл)
+// - markerSvg: отдельный SVG для маркеров поверх
+//
+// SVG элемент занимает всё пространство wrapper-а (MAP_SIZE x MAP_SIZE),
+// viewBox = "0 0 MAP_SIZE MAP_SIZE" чтобы пиксели wrapper = пиксели SVG.
+// Карта (<image>) вписывается через preserveAspectRatio="xMidYMid meet".
+// При CSS scale на wrapper-е браузер перерисовывает SVG-вектор в нужном
+// разрешении — качество идеальное при любом приближении.
 function createFloorSVG(floor, designType) {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.classList.add('floor-svg', 'design-layer', `${designType}-design`);
-    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-    
-    // Set viewBox based on floor data
-    const floorData = floors.find(f => f.id.toString() === floor);
-    if (floorData && floorData.viewBox) {
-        svg.setAttribute('viewBox', floorData.viewBox);
-    }
-    
-    // Load SVG content
-    const image = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+    const wrapper = document.createElement('div');
+    wrapper.classList.add('floor-svg', 'design-layer', `${designType}-design`);
+    wrapper.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;';
+
     const designKey = designType === 'alternative' ? 'alternative' : 'default';
-    image.setAttribute('href', svgImages[floor][designKey]);
-    image.setAttribute('width', '100%');
-    image.setAttribute('height', '100%');
-    image.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-    
-    svg.appendChild(image);
-    return svg;
+    const url = svgImages[floor][designKey];
+
+    // Основной SVG — контейнер для карты и маркеров
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;overflow:hidden;';
+    // viewBox совпадает с MAP_SIZE — координаты маркеров масштабируются правильно
+    svg.setAttribute('viewBox', `0 0 ${MAP_SIZE} ${MAP_SIZE}`);
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+
+    // Фоновое изображение карты — занимает весь SVG с сохранением пропорций
+    const bgImage = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+    bgImage.setAttribute('href', url);
+    bgImage.setAttribute('x', '0');
+    bgImage.setAttribute('y', '0');
+    bgImage.setAttribute('width', MAP_SIZE);
+    bgImage.setAttribute('height', MAP_SIZE);
+    bgImage.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    // decoding=async — браузер декодирует SVG в фоне, не блокируя main thread
+    bgImage.setAttribute('decoding', 'async');
+
+    svg.appendChild(bgImage);
+    wrapper.appendChild(svg);
+
+    // Слой маркеров — <g> внутри того же SVG.
+    // Координаты маркеров (0..1000) нужно привести к системе MAP_SIZE.
+    // Используем <g> с transform="scale(MAP_SIZE/1000)" внутри основного SVG.
+    const floorData = floors.find(f => f.id.toString() === floor);
+    let vbW = 1000, vbH = 1000;
+    if (floorData && floorData.viewBox) {
+        const parts = floorData.viewBox.split(' ').map(Number);
+        vbW = parts[2]; vbH = parts[3];
+    }
+    // Группа маркеров: трансформируем из пространства 0..vbW в пространство 0..MAP_SIZE.
+    // Маркеры рисуются в SVG-координатах (0..1000), а внутри MAP_SIZE-пространства
+    // они масштабируются пропорционально.
+    // НО: bgImage уже имеет preserveAspectRatio="xMidYMid meet" внутри MAP_SIZE,
+    // значит реальная карта начинается с отступа. Маркерная группа должна
+    // учитывать те же отступы что и bgImage.
+    //
+    // Проще: сделать markerSvg отдельным SVG с тем же viewBox что у этажа,
+    // но positioned поверх bgImage с учётом letterbox.
+    // Ещё проще: убрать MAP_SIZE из координат маркеров — пусть markerSvg
+    // имеет тот же viewBox и те же размеры что bgImage (позиция через CSS).
+    //
+    // ФИНАЛЬНОЕ РЕШЕНИЕ: markerSvg отдельный элемент (не внутри основного SVG),
+    // с viewBox этажа (0..1000), позиционируется CSS чтобы совпасть с bgImage.
+    // bgImage с preserveAspectRatio="xMidYMid meet" внутри MAP_SIZE:
+    //   fit = min(MAP_SIZE/vbW, MAP_SIZE/vbH)
+    //   renderedW = vbW * fit, renderedH = vbH * fit
+    //   offsetX = (MAP_SIZE - renderedW) / 2
+    //   offsetY = (MAP_SIZE - renderedH) / 2
+    const fit = Math.min(MAP_SIZE / vbW, MAP_SIZE / vbH);
+    const rw = vbW * fit;
+    const rh = vbH * fit;
+    const ox = (MAP_SIZE - rw) / 2;
+    const oy = (MAP_SIZE - rh) / 2;
+
+    const markerSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    markerSvg.classList.add('marker-svg');
+    // Позиционируем точно поверх bgImage (с учётом letterbox)
+    markerSvg.style.cssText = `position:absolute;left:${ox}px;top:${oy}px;width:${rw}px;height:${rh}px;overflow:visible;pointer-events:none;`;
+    markerSvg.setAttribute('viewBox', `0 0 ${vbW} ${vbH}`);
+    markerSvg.setAttribute('preserveAspectRatio', 'none');
+
+    wrapper.appendChild(markerSvg);
+    return wrapper;
 }
 
-// Show specific floor
+// Show specific floor — через opacity/visibility, без display:none
+// display:none убирает элемент из render tree и сбрасывает GPU-слой,
+// при следующем display:block браузер делает reflow и заново строит слой.
+// opacity:0 + visibility:hidden сохраняет GPU-слой — переключение мгновенное.
 function showFloor(floor) {
     const containers = document.querySelectorAll('.floor-container');
     containers.forEach(container => {
-        if (container.dataset.floor === floor.toString()) {
-            container.style.display = 'block';
+        const isTarget = container.dataset.floor === floor.toString();
+        container.style.opacity = isTarget ? '1' : '0';
+        container.style.visibility = isTarget ? 'visible' : 'hidden';
+        container.style.pointerEvents = isTarget ? 'auto' : 'none';
+        if (isTarget) {
             container.classList.add('active');
         } else {
-            container.style.display = 'none';
             container.classList.remove('active');
         }
     });
-    
     applyTransform();
 }
 
@@ -643,22 +781,20 @@ function showTemporaryMarker(location) {
     
     if (!activeDesign) return;
     
+    // Маркеры добавляются в SVG-слой внутри wrapper-div
+    const markerTarget = activeDesign.querySelector('.marker-svg') || activeDesign;
+    
     // Create marker group
     const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
     g.setAttribute('class', 'location-marker-group temporary');
     g.setAttribute('data-location-id', location.id);
     
-    // Calculate marker size based on current zoom scale
-    const baseSize = 8; // Base size at 100% zoom
-    const currentSize = baseSize / currentTransform.scale;
-    const minSize = 2; // Minimum size to prevent markers from becoming too small
-    const maxSize = 30; // Increased maximum size to prevent markers from becoming too small at high zoom
-    const markerSize = Math.max(minSize, Math.min(maxSize, currentSize));
+    // Размер маркера фиксированный в SVG-координатах (0..1000).
+    // markerSvg масштабируется автоматически с wrapper-ом через CSS transform —
+    // JS-пересчёт размера при зуме не нужен и создавал фризы (layout thrashing).
+    const markerSize = 8;   // SVG-единиц, ~0.8% от размера карты
+    const strokeWidth = 2;  // фиксированная обводка в SVG-единицах
     
-    // Calculate proportional stroke width (25% of radius, minimum 1)
-    const strokeWidth = Math.max(1, markerSize * 0.25);
-    
-    // Create circle marker with proportional stroke
     const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
     circle.setAttribute('class', 'location-marker');
     circle.setAttribute('cx', location.coordinates.x);
@@ -683,15 +819,8 @@ function showTemporaryMarker(location) {
         showMarkerPopup(location, g);
     });
     
-    // Store marker data for later updates
-    g.markerData = {
-        baseSize: baseSize,
-        minSize: minSize,
-        maxSize: maxSize
-    };
-    
     g.appendChild(circle);
-    activeDesign.appendChild(g);
+    markerTarget.appendChild(g);
     
     // Set timer to remove marker after 5 seconds
     const timer = setTimeout(() => {
@@ -801,27 +930,9 @@ function showMarkerPopup(location, markerGroup) {
 }
 
 // Update marker sizes based on current zoom level
-function updateMarkerSizes() {
-    for (const [locationId, marker] of activeMarkers.entries()) {
-        const circle = marker.element.querySelector('circle');
-        if (circle && marker.element.markerData) {
-            const baseSize = marker.element.markerData.baseSize;
-            const minSize = marker.element.markerData.minSize;
-            const maxSize = marker.element.markerData.maxSize;
-            
-            // Calculate new size based on current zoom
-            const currentSize = baseSize / currentTransform.scale;
-            const markerSize = Math.max(minSize, Math.min(maxSize, currentSize));
-            
-            // Calculate proportional stroke width (25% of radius, minimum 1)
-            const strokeWidth = Math.max(0.1, markerSize * 0.15);
-            
-            // Update circle size and stroke
-            circle.setAttribute('r', markerSize);
-            circle.setAttribute('stroke-width', strokeWidth);
-        }
-    }
-}
+// updateMarkerSizes удалена: маркеры живут в SVG-пространстве (viewBox 0..1000)
+// и масштабируются автоматически с wrapper-ом через CSS transform.
+// setAttribute на каждый кадр зума создавал layout thrashing.
 
 // Remove temporary marker
 function removeTemporaryMarker(locationId) {
@@ -874,52 +985,24 @@ function navigateToLocation(locationId) {
         });
     }
     
-    // Show temporary marker after floor is loaded
-    setTimeout(() => {
-        showTemporaryMarker(location);
-    }, 600); // Увеличено время для завершения анимации перехода
-    
     // Wait for floor to load before calculating position
     setTimeout(() => {
-        // Calculate target scale and position using matrix transformations
-        const targetScale = 6; // Increased to 600% zoom
-        const containerWidth = mapContainer.clientWidth;
-        const containerHeight = mapContainer.clientHeight;
-        
-        // Get the current SVG element
-        const currentSvg = document.querySelector(`.floor-container[data-floor="${currentFloor}"] .default-design`);
-        if (!currentSvg) return;
-        
-        // Create a point in SVG coordinates
-        const svgPoint = currentSvg.createSVGPoint();
-        svgPoint.x = location.coordinates.x;
-        svgPoint.y = location.coordinates.y;
-        
-        // Create a temporary matrix for the target scale
-        // We need to calculate where the point would be at the target scale
-        const tempMatrix = currentSvg.getScreenCTM();
-        const inverseMatrix = tempMatrix.inverse();
-        
-        // Calculate the screen position of the point at target scale
-        // First, reset transformations to calculate base position
-        const originalTransform = currentSvg.style.transform;
-        currentSvg.style.transform = `scale(${targetScale})`;
-        
-        // Get the new transformation matrix
-        const newMatrix = currentSvg.getScreenCTM();
-        
-        // Transform the SVG point to screen coordinates
-        const screenPoint = svgPoint.matrixTransform(newMatrix);
-        
-        // Restore original transform
-        currentSvg.style.transform = originalTransform;
-        
-        // Calculate target position to center the location
-        const targetX = (containerWidth / 2) - screenPoint.x;
-        const targetY = (containerHeight / 2) - screenPoint.y;
-        
+        const targetScale = 6;
+        const cw = mapContainer.clientWidth;
+        const ch = mapContainer.clientHeight;
+
+        // Позиция точки в wrapper-пространстве при cssScale=1, tx=ty=0
+        const pt = svgToScreen(location.coordinates.x, location.coordinates.y, location.floor);
+        if (!pt) return;
+
+        // Хотим чтобы точка оказалась в центре экрана при targetScale:
+        //   screenX = pt.x * targetScale + tx = cw/2
+        //   => tx = cw/2 - pt.x * targetScale
+        const targetX = cw / 2 - pt.x * targetScale;
+        const targetY = ch / 2 - pt.y * targetScale;
+
         animateNavigation(targetX, targetY, targetScale);
-    }, 700); // Увеличено время для завершения всех анимаций
+    }, 700);
     
     // Обновляем UI выбранной локации
     updateSelectedLocation(locationId);
@@ -976,10 +1059,7 @@ function animateNavigation(targetX, targetY, targetScale) {
         currentTransform.scale = startScale + (targetScale - startScale) * easeProgress;
         
         applyTransform();
-        zoomLevel.textContent = `${Math.round(currentTransform.scale * 10)}%`;
-
-        // Update marker sizes after zoom
-        updateMarkerSizes();
+        zoomLevel.textContent = `${Math.round(currentTransform.scale / baseScale * 5)}%`;
         
         if (progress < 1) {
             animationFrameId = requestAnimationFrame(step);
@@ -1004,7 +1084,7 @@ function zoom(direction) {
     let newScale = currentTransform.scale + (direction * step);
     
     // Limit zoom range (1.0-20.0)
-    newScale = Math.max(1.0, Math.min(50.0, newScale));
+    newScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, newScale));
     // Get center of the viewport for zooming
     const containerWidth = mapContainer.clientWidth;
     const containerHeight = mapContainer.clientHeight;
@@ -1020,83 +1100,327 @@ function zoom(direction) {
     currentTransform.scale = newScale;
     
     applyTransform();
-    zoomLevel.textContent = `${Math.round(newScale * 10)}%`;
-   
-    // Update marker sizes after zoom
-    updateMarkerSizes();
+    zoomLevel.textContent = `${Math.round(newScale / baseScale * 5)}%`;
 }
+
+// Накопленный delta для дросселирования колеса
+let wheelAccum = 0;
+let wheelMouseX = 0;
+let wheelMouseY = 0;
+let wheelRafId = null;
 
 function handleWheel(e) {
     if (isAnimating) return;
-    
     e.preventDefault();
-    
-    const direction = e.deltaY < 0 ? 1 : -1;
-    const step = currentTransform.scale * 0.1; // 10% of current scale
-    let newScale = currentTransform.scale + (direction * step);
-    
-    newScale = Math.max(1.0, Math.min(50.0, newScale));
-    // Get mouse position
-    const rect = mapContainer.getBoundingClientRect();
-    const mouseX = e.clientX - rect.left;
-    const mouseY = e.clientY - rect.top;
-    
-    // Calculate the point to zoom toward
-    const scaleFactor = newScale / currentTransform.scale;
-    
-    // Adjust position to zoom toward mouse
-    currentTransform.x = mouseX - (mouseX - currentTransform.x) * scaleFactor;
-    currentTransform.y = mouseY - (mouseY - currentTransform.y) * scaleFactor;
-    
-    currentTransform.scale = newScale;
-    
-    applyTransform();
-    zoomLevel.textContent = `${Math.round(newScale * 10)}%`;
 
-    // Update marker sizes after zoom
-    updateMarkerSizes();
+    // Запоминаем позицию мыши от последнего события
+    const rect = mapContainer.getBoundingClientRect();
+    wheelMouseX = e.clientX - rect.left;
+    wheelMouseY = e.clientY - rect.top;
+
+    // Нормализуем delta: разные браузеры дают разные значения
+    // deltaMode 0 = пиксели, 1 = строки (~16px), 2 = страницы (~600px)
+    const delta = e.deltaMode === 0 ? e.deltaY :
+                  e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY * 600;
+    wheelAccum += delta;
+
+    // Применяем зум один раз за кадр браузера — не чаще
+    if (!wheelRafId) {
+        wheelRafId = requestAnimationFrame(() => {
+            if (!isAnimating && wheelAccum !== 0) {
+                const direction = wheelAccum < 0 ? 1 : -1;
+                // Чувствительность: 10% за одно "событие" (~120 пикселей delta)
+                const zoomFactor = Math.pow(1.1, Math.abs(wheelAccum) / 120);
+                let newScale = direction > 0
+                    ? currentTransform.scale * zoomFactor
+                    : currentTransform.scale / zoomFactor;
+                newScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, newScale));
+
+                const scaleFactor = newScale / currentTransform.scale;
+                currentTransform.x = wheelMouseX - (wheelMouseX - currentTransform.x) * scaleFactor;
+                currentTransform.y = wheelMouseY - (wheelMouseY - currentTransform.y) * scaleFactor;
+                currentTransform.scale = newScale;
+
+                applyTransform();
+                zoomLevel.textContent = `${Math.round(newScale / baseScale * 5)}%`;
+            }
+            wheelAccum = 0;
+            wheelRafId = null;
+        });
+    }
 }
 
 // Dragging functions
 function startDrag(e) {
     if (isAnimating) return;
     if (e.button !== 0) return;
+    // Прерываем инерцию при новом захвате
+    if (inertiaRafId) { cancelAnimationFrame(inertiaRafId); inertiaRafId = null; }
+    velocityX = 0; velocityY = 0;
+    pointerHistory.length = 0;
     isDragging = true;
     lastMousePosition = { x: e.clientX, y: e.clientY };
+    lastDragTime = performance.now();
+    // Записываем стартовую точку — даже без mousemove знаем откуда начали
+    pointerHistory.push({ x: e.clientX, y: e.clientY, t: lastDragTime });
+    setDragWillChange(true);
     document.getElementById('map-overlay').style.cursor = 'grabbing';
+}
+
+// ── Инерция ──────────────────────────────────────────────────
+// История хранит АБСОЛЮТНЫЕ позиции {x, y, t} начиная с mousedown.
+// Это ключевое отличие от {dx,dy}: при коротком касании (1-2 mousemove)
+// мы всё равно знаем вектор от точки нажатия до точки отпускания.
+// При {dx,dy} и 1 событии — recent.length < 2, скорость = 0, броска нет.
+const INERTIA_WINDOW = 100; // мс — окно для расчёта скорости (шире для флика)
+const pointerHistory = []; // { x, y, t } — абсолютные позиции
+
+let velocityX = 0;
+let velocityY = 0;
+let lastDragTime = 0;
+let inertiaRafId = null;
+
+// ── Границы ───────────────────────────────────────────────────
+// Карта не может уйти дальше чем на MAP_SIZE*0.5 за пределы экрана.
+// При нарушении границы — анимированный возврат.
+function getBounds() {
+    const cw = mapContainer.clientWidth;
+    const ch = mapContainer.clientHeight;
+    const s  = currentTransform.scale;
+    const mapW = MAP_SIZE * s;
+    const mapH = MAP_SIZE * s;
+    const pad  = MAP_SIZE * 0.5 * s; // запас = половина карты в пикселях экрана
+    return {
+        minX: cw - mapW - pad,
+        maxX: pad,
+        minY: ch - mapH - pad,
+        maxY: pad,
+    };
+}
+
+function clampToBounds(x, y) {
+    const b = getBounds();
+    return {
+        x: Math.max(b.minX, Math.min(b.maxX, x)),
+        y: Math.max(b.minY, Math.min(b.maxY, y)),
+    };
+}
+
+function isOutOfBounds() {
+    const b = getBounds();
+    return currentTransform.x < b.minX || currentTransform.x > b.maxX ||
+           currentTransform.y < b.minY || currentTransform.y > b.maxY;
+}
+
+// Анимированный возврат в границы
+function animateReturnToBounds() {
+    const clamped = clampToBounds(currentTransform.x, currentTransform.y);
+    if (clamped.x === currentTransform.x && clamped.y === currentTransform.y) return;
+
+    const startX = currentTransform.x;
+    const startY = currentTransform.y;
+    const startTime = performance.now();
+    const duration = 400;
+
+    function step(ts) {
+        const t = Math.min((ts - startTime) / duration, 1);
+        // easeOutCubic — быстрый старт, плавная остановка
+        const e = 1 - Math.pow(1 - t, 3);
+        currentTransform.x = startX + (clamped.x - startX) * e;
+        currentTransform.y = startY + (clamped.y - startY) * e;
+        applyTransform();
+        if (t < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
 }
 
 function drag(e) {
     if (!isDragging || isAnimating) return;
-    
+
+    const now = performance.now();
     const dx = e.clientX - lastMousePosition.x;
     const dy = e.clientY - lastMousePosition.y;
-    
+    const dt = now - lastDragTime || 16;
+
+    // Абсолютная позиция + timestamp. Удаляем старые, оставляем минимум 2
+    // (начало и конец окна) чтобы не потерять вектор направления.
+    pointerHistory.push({ x: e.clientX, y: e.clientY, t: now });
+    while (pointerHistory.length > 2 &&
+           now - pointerHistory[0].t > INERTIA_WINDOW) {
+        pointerHistory.shift();
+    }
+
     currentTransform.x += dx;
     currentTransform.y += dy;
-    
-    applyTransform();
-    
     lastMousePosition = { x: e.clientX, y: e.clientY };
-}
+    lastDragTime = now;
 
-function endDrag() {
-    isDragging = false;
-    document.getElementById('map-overlay').style.cursor = 'grab';
-}
-
-// Apply current transform to SVG
-function applyTransform() {
-    const containers = document.querySelectorAll('.floor-container');
-    containers.forEach(container => {
-        const svgs = container.querySelectorAll('.floor-svg');
-        svgs.forEach(svg => {
-            if (svg) {
-                svg.style.transform = `translate(${currentTransform.x}px, ${currentTransform.y}px) scale(${currentTransform.scale})`;
-                svg.style.transformOrigin = '0 0';
-            }
+    if (!dragRafId) {
+        dragRafId = requestAnimationFrame(() => {
+            applyTransform();
+            dragRafId = null;
         });
+    }
+}
+
+function endDrag(e) {
+    if (!isDragging) return;
+    isDragging = false;
+    setDragWillChange(false);
+    document.getElementById('map-overlay').style.cursor = 'grab';
+    if (inertiaRafId) { cancelAnimationFrame(inertiaRafId); inertiaRafId = null; }
+
+    const now2 = performance.now();
+    // Финальная позиция: из события mouseup если есть, иначе из последнего drag
+    const finalX = (e && e.clientX) ? e.clientX : lastMousePosition.x;
+    const finalY = (e && e.clientY) ? e.clientY : lastMousePosition.y;
+    pointerHistory.push({ x: finalX, y: finalY, t: now2 });
+
+    // Берём точки за последние INERTIA_WINDOW мс.
+    // Если все точки уложились в окно (короткий флик) — берём все.
+    const cutoff = now2 - INERTIA_WINDOW;
+    const recent = pointerHistory.filter(p => p.t >= cutoff);
+    pointerHistory.length = 0;
+
+    if (recent.length >= 2) {
+        // Скорость = смещение от первой до последней точки / время
+        const first = recent[0];
+        const last  = recent[recent.length - 1];
+        const dt = last.t - first.t || 8; // минимум 8мс чтобы не делить на 0
+        velocityX = (last.x - first.x) / dt * 16;
+        velocityY = (last.y - first.y) / dt * 16;
+    } else {
+        // Меньше 2 точек = пользователь просто кликнул без движения
+        velocityX = 0;
+        velocityY = 0;
+    }
+
+    // Ограничиваем максимальную скорость броска
+    const MAX_VEL = 25;
+    const speed = Math.hypot(velocityX, velocityY);
+    if (speed > MAX_VEL) {
+        velocityX = velocityX / speed * MAX_VEL;
+        velocityY = velocityY / speed * MAX_VEL;
+    }
+
+    // Минимальный порог: игнорируем случайные микросдвиги при клике
+    if (speed < 0.8) {
+        velocityX = 0; velocityY = 0;
+        animateReturnToBounds();
+        return;
+    }
+
+    function inertiaStep() {
+        // Трение 0.88 — быстрое затухание (~0.5 сек)
+        velocityX *= 0.88;
+        velocityY *= 0.88;
+
+        currentTransform.x += velocityX;
+        currentTransform.y += velocityY;
+        applyTransform();
+
+        if (Math.hypot(velocityX, velocityY) > 0.5 && !isDragging) {
+            inertiaRafId = requestAnimationFrame(inertiaStep);
+        } else {
+            inertiaRafId = null;
+            velocityX = 0;
+            velocityY = 0;
+            animateReturnToBounds();
+        }
+    }
+    inertiaRafId = requestAnimationFrame(inertiaStep);
+}
+
+// ================================================================
+// Вспомогательные функции системы координат
+// Все координаты хранятся в SVG-пространстве (viewBox, обычно 0..1000).
+// Функции пересчитывают между SVG-пространством и пространством экрана.
+// scaleToFit пересчитывается каждый раз — это правильно, координаты 
+// результата (0..1000) не зависят от размера окна.
+// ================================================================
+
+// ================================================================
+// Система координат:
+//
+// wrapper: MAP_SIZE × MAP_SIZE пикселей (физическое пространство)
+// bgImage: вписан в wrapper с preserveAspectRatio="xMidYMid meet"
+//   → letterbox отступы ox, oy
+//   → реальный размер карты: rw × rh
+// SVG viewBox (пространство маркеров): 0..vbW × 0..vbH (обычно 0..1000)
+//
+// Цепочка: SVG coords → wrapper coords → экранные coords
+//   svgX → px = svgX * fit + ox   (fit = rw/vbW = rh/vbH)
+//   px   → screenX = px * cssScale + tx
+//
+// Координаты маркеров (0..1000) НЕЗАВИСИМЫ от размера окна —
+// они всегда в SVG-пространстве viewBox.
+// ================================================================
+
+function getSVGRenderParams(floorId) {
+    const floorData = floors.find(f => f.id === floorId);
+    if (!floorData || !floorData.viewBox) return null;
+    const [, , vbW, vbH] = floorData.viewBox.split(' ').map(Number);
+    // bgImage вписывается в MAP_SIZE × MAP_SIZE с сохранением пропорций
+    const fit = Math.min(MAP_SIZE / vbW, MAP_SIZE / vbH);
+    const rw = vbW * fit;
+    const rh = vbH * fit;
+    // Letterbox отступы (bgImage центрируется в MAP_SIZE)
+    const ox = (MAP_SIZE - rw) / 2;
+    const oy = (MAP_SIZE - rh) / 2;
+    return { vbW, vbH, fit, rw, rh, ox, oy };
+}
+
+// Экранные координаты → SVG координаты (0..vbW × 0..vbH)
+// Результат не зависит от размера окна
+function screenToSVG(screenX, screenY, floorId) {
+    const p = getSVGRenderParams(floorId);
+    if (!p) return null;
+    const { fit, ox, oy } = p;
+    const tx = currentTransform.x;
+    const ty = currentTransform.y;
+    const s  = currentTransform.scale;
+    // Инверсия: screen → wrapper → SVG
+    const svgX = ((screenX - tx) / s - ox) / fit;
+    const svgY = ((screenY - ty) / s - oy) / fit;
+    return { x: svgX, y: svgY };
+}
+
+// SVG координаты → wrapper-координаты (пиксели MAP_SIZE, при cssScale=1 tx=ty=0)
+// Используется для расчёта целевой позиции навигации
+function svgToScreen(svgX, svgY, floorId) {
+    const p = getSVGRenderParams(floorId);
+    if (!p) return null;
+    const { fit, ox, oy } = p;
+    // Позиция в wrapper-пространстве
+    const px = svgX * fit + ox;
+    const py = svgY * fit + oy;
+    return { x: px, y: py };
+}
+
+// Apply current transform.
+// Используем translate+scale без translate3d/translateZ:
+// 3D-трансформация создаёт compositing layer с фиксированной растеризацией —
+// при зуме браузер масштабирует текстуру вместо перерисовки SVG, отсюда blur.
+// 2D transform не создаёт compositing layer → браузер рисует SVG векторно
+// на каждый кадр → качество идеальное при любом масштабе.
+function applyTransform() {
+    const t = `translate(${currentTransform.x}px,${currentTransform.y}px) scale(${currentTransform.scale})`;
+    floorWrappers.forEach(w => { w.style.transform = t; });
+}
+
+// will-change:transform включается ТОЛЬКО во время активного drag —
+// в этот момент scale не меняется, браузер может безопасно
+// закешировать текстуру и двигать её на GPU без перерисовки.
+// При зуме (scale меняется) — will-change:auto, SVG рисуется заново.
+function setDragWillChange(active) {
+    floorWrappers.forEach(w => {
+        w.style.willChange = active ? 'transform' : 'auto';
     });
+}
+
+// Включить CSS transition (для зума кнопками и возврата к границам)
+function setWrapperTransition(val) {
+    floorWrappers.forEach(w => { w.style.transition = val; });
 }
 
 // Initialize the app
