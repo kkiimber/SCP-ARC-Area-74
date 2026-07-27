@@ -40,6 +40,8 @@
 
     <!-- Новая панель навигации -->
     <div id="locations-panel" class="new-panel">
+        <!-- Ручка нижнего листа — видна только в мобильной раскладке -->
+        <div class="panel-drag-handle" id="panel-drag-handle"><span></span></div>
         <div class="panel-header-new">
             <h1 class="panel-title">ARC Area-74 v4et</h1>
             <button id="toggle-panel" class="toggle-btn-new">
@@ -107,7 +109,7 @@
     </div>
 
     <div id="version-info">
-        V 2.2.0
+        V 2.3.0
     </div>
 
 
@@ -123,6 +125,19 @@
             </svg>
         </button>
     </div>
-    <script src="js/script.js"></script>
+    <script src="js/data/floors.js"></script>
+    <script src="js/data/locations.js"></script>
+    <script src="js/state.js"></script>
+    <script src="js/map/coordinates.js"></script>
+    <script src="js/map/render.js"></script>
+    <script src="js/map/interaction.js"></script>
+    <script src="js/map/markers.js"></script>
+    <script src="js/navigation.js"></script>
+    <script src="js/ui/panel.js"></script>
+    <script src="js/ui/categories.js"></script>
+    <script src="js/ui/search.js"></script>
+    <script src="js/ui/modal.js"></script>
+    <script src="js/ui/sheet.js"></script>
+    <script src="js/main.js"></script>
 </body>
 </html>

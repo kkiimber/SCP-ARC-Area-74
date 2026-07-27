@@ -125,8 +125,19 @@ body {
     flex-direction: column;
 }
 
-.new-panel.collapsed {
-    transform: translateX(-100%);
+/* Скрытие сайдбара сдвигом — только для десктопной раскладки.
+ * В мобильной (см. @media max-width:768px ниже) .new-panel — нижний лист,
+ * и .collapsed на нём быть не должно (класс может задержаться на элементе
+ * при resize с десктопа на мобильный, пока панель была закрыта). */
+@media (min-width: 769px) {
+    .new-panel.collapsed {
+        transform: translateX(-100%);
+    }
+}
+
+/* Ручка нижнего листа — существует только в мобильной раскладке */
+.panel-drag-handle {
+    display: none;
 }
 
 /* Шапка панели */
@@ -599,6 +610,10 @@ input:checked + .toggle-slider:before {
     height: 100%;
     z-index: 10;
     cursor: grab;
+    /* Отключает нативный пинч-зум/скролл браузера над картой —
+     * pan и pinch-zoom реализованы вручную через Pointer Events
+     * (см. handlePointerDown/Move/Up в js/map/interaction.js). */
+    touch-action: none;
 }
 
 #map-overlay:active {
@@ -736,14 +751,13 @@ input:checked + .toggle-slider:before {
 /* ── Оверлей (затемнение фона) ── */
 .info-overlay {
     position: fixed;
-    inset: 0;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
     z-index: 500;
-    background: rgba(0, 0, 0, 0.6);
-    backdrop-filter: blur(3px);
-    -webkit-backdrop-filter: blur(3px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    background: rgba(0, 0, 0, 0.65);
+    /* backdrop-filter убран — не поддерживается в старых Chromium (GMod) */
     opacity: 0;
     visibility: hidden;
     transition: opacity 0.25s ease, visibility 0.25s ease;
@@ -753,22 +767,32 @@ input:checked + .toggle-slider:before {
     visibility: visible;
 }
 
-/* ── Модальное окно ── */
+/* ── Модальное окно ──
+   Центрируем через position:fixed + translate напрямую на модале,
+   без flex на оверлее — flex + align-items ненадёжен в старом Chromium. */
 .info-modal {
-    position: relative;
-    background: rgba(27, 11, 24, 0.98);
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%) scale(0.95);
+    z-index: 501;
+    background: rgba(27, 11, 24, 0.99);
     border: 1px solid rgba(250, 0, 90, 0.45);
     border-radius: 12px;
     padding: 28px 32px 24px;
-    width: min(480px, calc(100vw - 40px));
-    box-shadow: 0 8px 40px rgba(0,0,0,0.6), 0 0 24px rgba(250, 0, 90, 0.15);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    transform: scale(0.95) translateY(8px);
-    transition: transform 0.25s cubic-bezier(0.34, 1.4, 0.64, 1);
+    width: 480px;
+    max-width: calc(100vw - 40px);
+    box-shadow: 0 8px 40px rgba(0,0,0,0.7), 0 0 24px rgba(250, 0, 90, 0.15);
+    opacity: 0;
+    visibility: hidden;
+    transition: transform 0.25s cubic-bezier(0.34, 1.4, 0.64, 1),
+                opacity 0.25s ease,
+                visibility 0.25s ease;
 }
 .info-overlay.active .info-modal {
-    transform: scale(1) translateY(0);
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+    visibility: visible;
 }
 
 /* Кнопка закрытия */
@@ -917,4 +941,146 @@ input:checked + .toggle-slider:before {
     color: rgba(255,255,255,0.85);
     background: rgba(255,255,255,0.1);
     border-color: rgba(255,255,255,0.15);
+}
+
+/* ════════════════════════════════════════════════════════════════
+   Мобильная раскладка — панель локаций становится нижним листом
+   (bottom sheet), как список мест в Google Maps: peek/half/full,
+   тянется за ручку или сворачивается/разворачивается тапом по ней.
+   Порог должен совпадать с MOBILE_BREAKPOINT в js/state.js.
+   Блок намеренно в самом конце файла — иначе более поздние правила
+   с той же специфичностью (например .location-notice) его перебивают.
+   ════════════════════════════════════════════════════════════════ */
+@media (max-width: 768px) {
+    .new-panel {
+        left: 0;
+        right: 0;
+        top: auto;
+        bottom: 0;
+        width: 100%;
+        height: 132px; /* = SHEET_PEEK в js/state.js */
+        border-right: none;
+        border-top: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 16px 16px 0 0;
+        box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.45);
+        overflow: hidden;
+        transition: height 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+        /* Отступ под системные жесты/чёлку снизу экрана */
+        padding-bottom: env(safe-area-inset-bottom, 0);
+    }
+
+    /* Во время драга — без CSS-transition, высота идёт впритык за пальцем */
+    .new-panel.sheet-dragging {
+        transition: none;
+    }
+
+    .new-panel.sheet-collapsed { height: 132px; }
+    .new-panel.sheet-half      { height: 50vh; }
+    .new-panel.sheet-full      { height: 85vh; }
+
+    /* В свёрнутом состоянии список ни к чему — виден только заголовок и поиск */
+    .new-panel.sheet-collapsed .categories-scroll,
+    .new-panel.sheet-collapsed .hotkeys-hint {
+        display: none;
+    }
+
+    .panel-drag-handle {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        flex-shrink: 0;
+        height: 22px;
+        cursor: grab;
+        touch-action: none;
+    }
+
+    .panel-drag-handle:active {
+        cursor: grabbing;
+    }
+
+    .panel-drag-handle span {
+        width: 36px;
+        height: 4px;
+        border-radius: 2px;
+        background: rgba(255, 255, 255, 0.25);
+    }
+
+    /* Кнопка-шеврон дублирует ручку — на мобильном не нужна */
+    #toggle-panel {
+        display: none;
+    }
+
+    /* Плавающая кнопка открытия панели — на мобильном её роль играет
+     * всегда видимая "выглядывающая" часть листа */
+    #collapsed-panel {
+        display: none;
+    }
+
+    /* Полезно только для наведения мышью — на тач-экране не показывается */
+    #coordinates-display {
+        display: none;
+    }
+
+    #version-info {
+        top: 6px;
+        left: 8px;
+        right: auto;
+        bottom: auto;
+    }
+
+    .location-notice {
+        top: 8px;
+        /* Без явного width fixed-позиционированный флекс-контейнер с переносом
+         * текста сжимается до fit-content — по самому длинному слову, отсюда
+         * "лесенка" из коротких строк. Явный width решает это. */
+        width: calc(100vw - 24px);
+        max-width: 360px;
+        white-space: normal;
+        font-size: 12px;
+    }
+
+    .location-notice-text {
+        font-size: 12px;
+    }
+
+    /* Этажи — горизонтальный ряд сверху вместо вертикального столбца справа,
+     * чтобы не спорить за место с нижним листом */
+    #floor-controls {
+        top: 58px;
+        left: 50%;
+        right: auto;
+        bottom: auto;
+        transform: translateX(-50%);
+        flex-direction: row;
+        max-width: calc(100vw - 16px);
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .floor-btn {
+        width: 36px;
+        height: 36px;
+        margin: 0 3px;
+        font-size: 13px;
+        flex-shrink: 0;
+    }
+
+    /* Зум — справа снизу, но выше "выглядывающей" части листа (SHEET_PEEK=132px);
+     * при развороте листа временно прячется, чтобы не наплывать на список */
+    #zoom-controls {
+        bottom: 144px;
+        right: 8px;
+        transition: opacity 0.2s ease;
+    }
+
+    body.sheet-expanded #zoom-controls {
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    .zoom-btn {
+        width: 36px;
+        height: 36px;
+        margin: 4px;
+    }
 }
