@@ -4,6 +4,7 @@
 // Navigation to location with smooth animation
 function navigateToLocation(locationId) {
     if (isAnimating) return;
+    hasUserInteracted = true;
 
     const location = locations.find(l => l.id === locationId);
     if (!location) return;

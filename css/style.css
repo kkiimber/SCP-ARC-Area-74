@@ -967,6 +967,9 @@ input:checked + .toggle-slider:before {
         transition: height 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
         /* Отступ под системные жесты/чёлку снизу экрана */
         padding-bottom: env(safe-area-inset-bottom, 0);
+        /* Выше #floor-controls/#zoom-controls (z-index:90) — при разворачивании
+         * лист должен перекрывать их, а не оказываться под ними */
+        z-index: 150;
     }
 
     /* Во время драга — без CSS-transition, высота идёт впритык за пальцем */
@@ -1043,25 +1046,23 @@ input:checked + .toggle-slider:before {
         font-size: 12px;
     }
 
-    /* Этажи — горизонтальный ряд сверху вместо вертикального столбца справа,
-     * чтобы не спорить за место с нижним листом */
+    /* Этажи — вертикальный столбец справа (как на десктопе), только выше,
+     * под шапкой/уведомлением, а не по центру экрана — чтобы не залезать
+     * на "выглядывающую" часть нижнего листа */
     #floor-controls {
-        top: 58px;
-        left: 50%;
-        right: auto;
+        top: 64px;
+        left: auto;
+        right: 8px;
         bottom: auto;
-        transform: translateX(-50%);
-        flex-direction: row;
-        max-width: calc(100vw - 16px);
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
+        transform: none;
+        flex-direction: column;
     }
 
     .floor-btn {
-        width: 36px;
-        height: 36px;
-        margin: 0 3px;
-        font-size: 13px;
+        width: 34px;
+        height: 34px;
+        margin: 3px;
+        font-size: 12px;
         flex-shrink: 0;
     }
 

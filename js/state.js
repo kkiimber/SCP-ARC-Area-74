@@ -95,3 +95,8 @@ const SHEET_HALF_RATIO = 0.5;
 const SHEET_FULL_RATIO = 0.85;
 
 let sheetState = 'collapsed'; // 'collapsed' | 'half' | 'full' — актуально только в мобильной раскладке
+
+// Пользователь уже сам подвигал/приблизил карту — как только это произошло,
+// автоподгонка вида при изменении размеров контейнера (см. observeContainerResize
+// в js/map/render.js) перестаёт срабатывать, чтобы не сбрасывать текущий вид.
+let hasUserInteracted = false;

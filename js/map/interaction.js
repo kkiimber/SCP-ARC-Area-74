@@ -3,6 +3,7 @@
 // Zoom functions
 function zoom(direction) {
     if (isAnimating) return;
+    hasUserInteracted = true;
     const step = currentTransform.scale * 0.1; // 10% of current scale
     let newScale = currentTransform.scale + (direction * step);
 
@@ -23,6 +24,7 @@ function zoom(direction) {
 function handleWheel(e) {
     if (isAnimating) return;
     e.preventDefault();
+    hasUserInteracted = true;
 
     // Запоминаем позицию мыши от последнего события
     const rect = mapContainer.getBoundingClientRect();
@@ -328,6 +330,7 @@ function updatePinch() {
 
 function handlePointerDown(e) {
     if (isAnimating) return;
+    hasUserInteracted = true;
 
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (e.target.setPointerCapture) {

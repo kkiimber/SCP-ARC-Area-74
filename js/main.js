@@ -43,6 +43,7 @@ function init() {
     // Event listeners for floor controls
     floorBtns.forEach(btn => {
         btn.addEventListener('click', () => {
+            hasUserInteracted = true;
             const floor = parseInt(btn.dataset.floor);
             if (floor !== currentFloor && !floorTransitionInProgress) {
                 switchFloorWithAnimation(floor);
@@ -92,6 +93,10 @@ function init() {
     // Центрируем карту при старте
     resetViewToCenter();
 
+    // Переподгонка вида, пока GMod Q-menu (CEF) не устаканит реальный размер
+    // вкладки — см. комментарий у observeContainerResize в js/map/render.js
+    observeContainerResize();
+
     // Handle window resize
     window.addEventListener('resize', handleResize);
 
@@ -105,8 +110,9 @@ function init() {
     // Нужен для браузеров которые считают layout после DOMContentLoaded
     // (GMod Q-menu browser, некоторые встроенные WebView).
     window.addEventListener('load', () => {
-        // Сбрасываем только если размеры успели посчитаться
-        if (mapContainer.clientWidth && mapContainer.clientHeight) {
+        // Сбрасываем только если размеры успели посчитаться и пользователь
+        // ещё не начал сам управлять картой
+        if (!hasUserInteracted && !isAnimating && mapContainer.clientWidth && mapContainer.clientHeight) {
             resetViewToCenter();
         }
     });

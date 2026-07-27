@@ -259,6 +259,38 @@ function resetViewToCenter() {
     zoomLevel.textContent = '5%';
 }
 
+// ── Автоподгонка при изменении размеров контейнера ──────────────
+// GMod Q-menu (встроенный CEF-браузер) на первых кадрах иногда сообщает
+// НЕНУЛЕВОЙ, но ещё неверный размер #map-container (например, размер
+// экрана вместо размера вкладки), который чуть позже сам исправляется —
+// без единого надёжного момента "точно готово". Проверки clientWidth===0
+// в resetViewToCenter() для такого случая недостаточно: размер не нулевой,
+// просто неправильный, из-за чего карта на старте оказывается сильно
+// отдалена и смещена. Пока пользователь сам не тронул карту
+// (hasUserInteracted), переподгоняем вид при каждом фактическом
+// изменении размера контейнера — независимо от его причины.
+function observeContainerResize() {
+    if (typeof ResizeObserver !== 'undefined') {
+        const observer = new ResizeObserver(() => {
+            if (hasUserInteracted || isAnimating) return;
+            resetViewToCenter();
+        });
+        observer.observe(mapContainer);
+        return;
+    }
+
+    // Фолбэк для старых CEF без ResizeObserver — короткий опрос на старте
+    let attempts = 0;
+    const pollId = setInterval(() => {
+        attempts++;
+        if (hasUserInteracted || attempts > 20) {
+            clearInterval(pollId);
+            return;
+        }
+        if (!isAnimating) resetViewToCenter();
+    }, 250);
+}
+
 // Сброс вида
 function resetView() {
     if (isAnimating) return;
@@ -304,7 +336,18 @@ function setDragWillChange(active) {
     });
 }
 
-// Включить CSS transition (для зума кнопками и возврата к границам)
+// Включить CSS transition (для инерции и возврата к границам)
 function setWrapperTransition(val) {
-    floorWrappers.forEach(w => { w.style.transition = val; });
+    floorWrappers.forEach(w => {
+        w.style.transition = val;
+        // Форсируем reflow сразу после назначения transition, ДО того как
+        // вызывающий код в этом же тике поменяет transform (см. endDrag/
+        // animateReturnToBounds в js/map/interaction.js). Без этого часть
+        // WebKit/встроенных браузеров (iOS Safari, некоторые мобильные
+        // WebView) не успевает "увидеть" новый transition к моменту смены
+        // transform и применяет её мгновенно, без анимации — на десктопном
+        // Chromium (в т.ч. CEF в GMod) это обычно проходит незаметно, а на
+        // мобильных браузерах и даёт эффект "инерция телепортирует в конец".
+        if (val) void w.offsetHeight;
+    });
 }
