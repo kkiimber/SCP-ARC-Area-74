@@ -50,8 +50,21 @@ const zoomOutBtn = document.getElementById('zoom-out');
 const zoomLevel = document.getElementById('zoom-level');
 const floorBtns = document.querySelectorAll('.floor-btn');
 
-// Ширина панели локаций — должна совпадать с CSS: .new-panel { width: 320px }
-const PANEL_WIDTH = 320;
+// Версия сайта — единственное место, где она задаётся. index.html не
+// содержит её текстом, main.js подставляет в #version-info при старте.
+const SITE_VERSION = '2.3.1';
+
+// Читает числовое значение CSS custom property (в пикселях) из :root.
+// Используется, чтобы PANEL_WIDTH/SHEET_PEEK не дублировались вручную
+// между JS и css/style.css — единственный источник правды там, в :root.
+function readCSSPixelVar(varName, fallback) {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+    const val = parseFloat(raw);
+    return Number.isFinite(val) ? val : fallback;
+}
+
+// Ширина панели локаций — читается из --panel-width в css/style.css (:root).
+const PANEL_WIDTH = readCSSPixelVar('--panel-width', 320);
 
 // Флаг: первый вызов updatePanelVisibility при инициализации —
 // не анимируем, т.к. resetViewToCenter ещё не выполнился.
@@ -86,11 +99,12 @@ let pinchStartDistance = 0;
 let pinchStartScale = 1;
 
 // ── Мобильная раскладка: нижний лист вместо боковой панели ──────
-// MOBILE_BREAKPOINT должен совпадать с @media (max-width: ...) в css/style.css.
-// SHEET_PEEK — высота "выглядывающей" части листа (заголовок+поиск) —
-// должна совпадать с .sheet-collapsed { height: ... } там же.
+// MOBILE_BREAKPOINT должен совпадать с @media (max-width: ...) в css/style.css —
+// CSS-переменные (var()) нельзя использовать внутри условия @media, поэтому
+// это единственное из трёх значений, которое приходится дублировать вручную.
+// SHEET_PEEK читается из --sheet-peek в :root (css/style.css) — как и PANEL_WIDTH.
 const MOBILE_BREAKPOINT = 768;
-const SHEET_PEEK = 132;
+const SHEET_PEEK = readCSSPixelVar('--sheet-peek', 132);
 const SHEET_HALF_RATIO = 0.5;
 const SHEET_FULL_RATIO = 0.85;
 
@@ -100,3 +114,12 @@ let sheetState = 'collapsed'; // 'collapsed' | 'half' | 'full' — актуал�
 // автоподгонка вида при изменении размеров контейнера (см. observeContainerResize
 // в js/map/render.js) перестаёт срабатывать, чтобы не сбрасывать текущий вид.
 let hasUserInteracted = false;
+
+// id локации, подсвеченной в списке в данный момент (или null) — читает
+// кнопка "поделиться ссылкой" (js/main.js), чтобы знать, на что ссылаться.
+let selectedLocationId = null;
+
+// ── Недавно просмотренные локации ────────────────────────────────
+// Хранится в localStorage как JSON-массив id, самый свежий — первым.
+const RECENT_LOCATIONS_KEY = 'arc74_recent_locations';
+const RECENT_LOCATIONS_MAX = 5;

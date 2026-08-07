@@ -4,6 +4,16 @@
     box-sizing: border-box;
 }
 
+:root {
+    /* Единственное место, где заданы эти размеры — js/state.js читает их
+     * через getComputedStyle, чтобы не дублировать числа вручную в двух местах.
+     * Исключение: MOBILE_BREAKPOINT (порог @media ниже) — CSS-переменные
+     * нельзя использовать в условии @media, так что он остаётся дублирован
+     * с числом 768 в js/state.js (см. комментарий там). */
+    --panel-width: 320px;
+    --sheet-peek: 132px;
+}
+
 /* Custom scrollbar - Webkit */
 ::-webkit-scrollbar {
     width: 8px;
@@ -115,7 +125,7 @@ body {
     top: 0;
     z-index: 50;
     height: 100vh;
-    width: 320px;
+    width: var(--panel-width);
     border-right: 1px solid rgba(255, 255, 255, 0.1);
     background: rgba(27, 11, 24, 0.95);
     backdrop-filter: blur(10px);
@@ -135,9 +145,17 @@ body {
     }
 }
 
-/* Ручка нижнего листа — существует только в мобильной раскладке */
+/* Ручка нижнего листа — существует только в мобильной раскладке.
+ * Это <button> (для клавиатурной доступности) — сбрасываем UA-стили кнопки. */
 .panel-drag-handle {
     display: none;
+    width: 100%;
+    background: none;
+    border: none;
+    padding: 0;
+    margin: 0;
+    font: inherit;
+    color: inherit;
 }
 
 /* Шапка панели */
@@ -159,6 +177,12 @@ body {
     margin-left: 15px;
 }
 
+.panel-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
 .toggle-btn-new {
     background: none;
     border: none;
@@ -166,11 +190,16 @@ body {
     cursor: pointer;
     padding: 8px;
     border-radius: 4px;
-    transition: background-color 0.2s;
+    transition: background-color 0.2s, color 0.2s;
 }
 
 .toggle-btn-new:hover {
     background: rgba(255, 255, 255, 0.1);
+}
+
+/* Кратковременная обратная связь после копирования ссылки */
+.toggle-btn-new.copied {
+    color: #5affa4;
 }
 
 /* Поиск */
@@ -306,6 +335,15 @@ body {
 
 .location-item-new:hover {
     background: rgba(255, 255, 255, 0.05);
+}
+
+/* Видимый фокус для клавиатурной навигации (location-item-new и
+ * category-header-new — теперь tabindex="0", role="button") */
+.location-item-new:focus-visible,
+.category-header-new:focus-visible,
+.panel-drag-handle:focus-visible {
+    outline: 2px solid rgba(250, 0, 90, 0.7);
+    outline-offset: 2px;
 }
 
 .location-item-new.selected {
@@ -454,12 +492,14 @@ input:checked + .toggle-slider:before {
 .category-color-shelter { background-color: #10B981; }
 .category-color-checkpoint { background-color: #F59E0B; }
 .category-color-research { background-color: #EF4444; }
+.category-color-recent { background-color: #A78BFA; }
 
 /* Цвета иконок локаций по категориям */
 .location-icon-common { color: #3B82F6; }
 .location-icon-shelter { color: #10B981; }
 .location-icon-checkpoint { color: #F59E0B; }
 .location-icon-research { color: #EF4444; }
+.location-icon-recent { color: #A78BFA; }
 
 /* Элементы управления картой */
 #zoom-controls {
@@ -958,7 +998,7 @@ input:checked + .toggle-slider:before {
         top: auto;
         bottom: 0;
         width: 100%;
-        height: 132px; /* = SHEET_PEEK в js/state.js */
+        height: var(--sheet-peek);
         border-right: none;
         border-top: 1px solid rgba(255, 255, 255, 0.1);
         border-radius: 16px 16px 0 0;
@@ -977,7 +1017,7 @@ input:checked + .toggle-slider:before {
         transition: none;
     }
 
-    .new-panel.sheet-collapsed { height: 132px; }
+    .new-panel.sheet-collapsed { height: var(--sheet-peek); }
     .new-panel.sheet-half      { height: 50vh; }
     .new-panel.sheet-full      { height: 85vh; }
 
@@ -1066,10 +1106,10 @@ input:checked + .toggle-slider:before {
         flex-shrink: 0;
     }
 
-    /* Зум — справа снизу, но выше "выглядывающей" части листа (SHEET_PEEK=132px);
+    /* Зум — справа снизу, но выше "выглядывающей" части листа (--sheet-peek);
      * при развороте листа временно прячется, чтобы не наплывать на список */
     #zoom-controls {
-        bottom: 144px;
+        bottom: calc(var(--sheet-peek) + 12px);
         right: 8px;
         transition: opacity 0.2s ease;
     }

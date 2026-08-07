@@ -12,12 +12,37 @@ function initNewUI() {
     initBottomSheet();
 }
 
-// Настройка горячих клавиш
+// Настройка горячих клавиш: R — сброс вида, / — фокус на поиск,
+// Esc — очистить поиск (или снять с него фокус, если он уже пуст).
+// R и / не должны перехватываться, пока пользователь печатает в поле —
+// иначе, например, буква "r" в поисковом запросе сбрасывала бы вид.
 function setupHotkeys() {
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'r' || e.key === 'R') {
+        const activeTag = document.activeElement && document.activeElement.tagName;
+        const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA';
+
+        if ((e.key === 'r' || e.key === 'R' || e.key === 'К' || e.key === 'к') && !isTyping) {
             e.preventDefault();
             resetView();
+            return;
+        }
+
+        if (e.key === '/' && !isTyping) {
+            e.preventDefault();
+            const searchInput = document.getElementById('search-input');
+            if (searchInput) searchInput.focus();
+            return;
+        }
+
+        if (e.key === 'Escape' && document.activeElement && document.activeElement.id === 'search-input') {
+            const searchInput = document.activeElement;
+            if (searchQuery) {
+                searchInput.value = '';
+                searchQuery = '';
+                filterLocations();
+            } else {
+                searchInput.blur();
+            }
         }
     });
 }
@@ -48,8 +73,12 @@ function init() {
             if (floor !== currentFloor && !floorTransitionInProgress) {
                 switchFloorWithAnimation(floor);
 
-                floorBtns.forEach(b => b.classList.remove('active'));
+                floorBtns.forEach(b => {
+                    b.classList.remove('active');
+                    b.removeAttribute('aria-pressed');
+                });
                 btn.classList.add('active');
+                btn.setAttribute('aria-pressed', 'true');
             }
         });
     });
@@ -105,6 +134,31 @@ function init() {
 
     // Инициализация переключателя дизайна
     initDesignToggle();
+
+    // Версия — единственный источник: SITE_VERSION в js/state.js
+    const versionInfo = document.getElementById('version-info');
+    if (versionInfo) versionInfo.textContent = `V ${SITE_VERSION}`;
+
+    // Полноэкранный режим
+    const fullscreenBtn = document.getElementById('fullscreen-btn');
+    if (fullscreenBtn) {
+        fullscreenBtn.addEventListener('click', () => {
+            if (document.fullscreenElement) {
+                document.exitFullscreen();
+            } else if (document.documentElement.requestFullscreen) {
+                document.documentElement.requestFullscreen().catch(() => { /* браузер отказал — просто игнорируем */ });
+            }
+        });
+    }
+
+    // Кнопка "поделиться ссылкой на текущий вид"
+    const shareBtn = document.getElementById('share-view-btn');
+    if (shareBtn) {
+        shareBtn.addEventListener('click', () => copyLocationLink(shareBtn));
+    }
+
+    // Ссылка на конкретную локацию в URL (#loc=<id>) — если есть, летим к ней
+    applyLocationFromURL();
 
     // Дополнительный сброс вида после полной загрузки страницы.
     // Нужен для браузеров которые считают layout после DOMContentLoaded

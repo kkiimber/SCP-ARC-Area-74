@@ -51,3 +51,22 @@ const locations = [
     { id: 40, name: "Gate-A", floor: 3, coordinates: { x: 722, y: 644 }, description: " ", searchTags: "гейт А, гейт-А, ворота-А, ворота А, альфа", category: "common" },
     { id: 41, name: "Gate-B", floor: -1, coordinates: { x: 409, y: 684 }, description: " ", searchTags: "гейт Б, гейт-Б, ворота-Б, ворота Б, браво, ТП, транспортные пути", category: "common" },
 ];
+
+// Проверка на дубли id — при редактировании этого файла вручную легко
+// случайно скопировать строку и забыть поменять id. Дубль тихо ломает
+// подсветку/навигацию (querySelector берёт первый попавшийся элемент),
+// поэтому предупреждаем в консоли, а не молчим.
+(function checkLocationIdsUnique() {
+    const seen = new Set();
+    const duplicates = new Set();
+    locations.forEach(loc => {
+        if (seen.has(loc.id)) duplicates.add(loc.id);
+        seen.add(loc.id);
+    });
+    if (duplicates.size) {
+        console.warn(
+            `[locations.js] Найдены повторяющиеся id: ${[...duplicates].join(', ')}. ` +
+            'Навигация и подсветка могут работать некорректно для этих локаций.'
+        );
+    }
+})();

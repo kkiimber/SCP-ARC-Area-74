@@ -1,0 +1,18 @@
+{
+    "name": "ARC Area-74 — интерактивная карта",
+    "short_name": "ARC Area-74",
+    "description": "Интерактивная карта комплекса Area-74 для сервера Etern1tyGaming SCP-RP",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#1b0b18",
+    "theme_color": "#1b0b18",
+    "lang": "ru",
+    "icons": [
+        {
+            "src": "site-logo.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "any"
+        }
+    ]
+}

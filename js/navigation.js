@@ -10,7 +10,8 @@ function navigateToLocation(locationId) {
     if (!location) return;
 
     // Switch floor if needed first
-    if (location.floor !== currentFloor && !floorTransitionInProgress) {
+    const floorChanged = location.floor !== currentFloor && !floorTransitionInProgress;
+    if (floorChanged) {
         switchFloorWithAnimation(location.floor);
 
         floorBtns.forEach(b => {
@@ -18,11 +19,8 @@ function navigateToLocation(locationId) {
         });
     }
 
-    // Wait for floor to load before calculating position
-    setTimeout(() => {
+    const flyToLocation = () => {
         const targetScale = 10;
-        const cw = mapContainer.clientWidth;
-        const ch = mapContainer.clientHeight;
 
         // Позиция точки в wrapper-пространстве при cssScale=1, tx=ty=0
         const pt = svgToScreen(location.coordinates.x, location.coordinates.y, location.floor);
@@ -34,7 +32,17 @@ function navigateToLocation(locationId) {
         const targetY = ec.y - pt.y * targetScale;
 
         animateNavigation(targetX, targetY, targetScale);
-    }, 700);
+    };
+
+    if (floorChanged) {
+        // Ждём ровно столько, сколько идёт crossfade этажей (0.5s, см.
+        // switchFloorWithAnimation/.floor-container transition в css/style.css) —
+        // без этого камера начинала бы двигаться по ещё невидимому этажу.
+        setTimeout(flyToLocation, 500);
+    } else {
+        // Этаж тот же — ждать нечего, летим сразу
+        flyToLocation();
+    }
 
     // Обновляем UI выбранной локации
     updateSelectedLocation(locationId);
@@ -52,19 +60,65 @@ function updateSelectedLocation(locationId) {
         item.classList.remove('selected');
     });
 
-    // Выделяем выбранную локацию
-    const selectedItem = document.querySelector(`.location-item-new[data-id="${locationId}"]`);
-    if (selectedItem) {
-        selectedItem.classList.add('selected');
+    // Выделяем выбранную локацию (и подсвечиваем в каждой копии — например,
+    // одновременно в основном списке и в "Недавних", если она там тоже есть)
+    const selectedItems = document.querySelectorAll(`.location-item-new[data-id="${locationId}"]`);
+    if (selectedItems.length) {
+        selectedItems.forEach(item => item.classList.add('selected'));
 
         // Устанавливаем таймер для снятия выделения через 5 секунд
         const timer = setTimeout(() => {
-            selectedItem.classList.remove('selected');
+            selectedItems.forEach(item => item.classList.remove('selected'));
             selectionTimers.delete(locationId);
         }, 5000);
 
         selectionTimers.set(locationId, timer);
     }
+
+    selectedLocationId = locationId;
+    updateLocationHash(locationId);
+    addToRecentLocations(locationId);
+}
+
+// ── Ссылка на локацию (#loc=<id>) ────────────────────────────────
+// Работает на чистом статическом хостинге (в т.ч. GitHub Pages): hash
+// никогда не уходит на сервер, это целиком клиентская логика на одной
+// странице — никакой серверной маршрутизации не требуется.
+
+// Обновляет URL без перезагрузки страницы и без замусоривания истории браузера
+// (replaceState, а не pushState — иначе "назад" листал бы каждую локацию).
+function updateLocationHash(locationId) {
+    if (!window.history || !window.history.replaceState) return;
+    const url = new URL(window.location.href);
+    url.hash = `loc=${locationId}`;
+    window.history.replaceState(null, '', url);
+}
+
+// Читает #loc=<id> из URL при старте и летит камерой к этой локации.
+function applyLocationFromURL() {
+    const match = window.location.hash.match(/#loc=(\d+)/);
+    if (!match) return;
+    const id = parseInt(match[1], 10);
+    if (locations.some(l => l.id === id)) {
+        navigateToLocation(id);
+    }
+}
+
+// Копирует ссылку на текущую выбранную локацию (или просто на карту,
+// если ничего не выбрано) в буфер обмена.
+function copyLocationLink(buttonEl) {
+    if (!navigator.clipboard || !navigator.clipboard.writeText) return;
+
+    const url = new URL(window.location.href);
+    if (selectedLocationId !== null) {
+        url.hash = `loc=${selectedLocationId}`;
+    }
+
+    navigator.clipboard.writeText(url.toString()).then(() => {
+        if (!buttonEl) return;
+        buttonEl.classList.add('copied');
+        setTimeout(() => buttonEl.classList.remove('copied'), 1500);
+    }).catch(() => { /* буфер обмена недоступен (например, страница открыта без HTTPS) */ });
 }
 
 // Animate navigation
@@ -76,7 +130,7 @@ function animateNavigation(targetX, targetY, targetScale) {
     const startScale = currentTransform.scale;
 
     const startTime = performance.now();
-    const duration = 1000;
+    const duration = 600;
 
     function step(timestamp) {
         if (!isAnimating) return;

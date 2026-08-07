@@ -3,10 +3,24 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Интерактивная карта SCP ARC Area-74 v4et</title>
+    <title>Интерактивная карта SCP ARC Area-74</title>
+    <meta name="description" content="Интерактивная карта комплекса Area-74 для сервера Etern1tyGaming SCP-RP: объекты SCP, шелтеры, чекпоинты и служебные помещения на всех этажах.">
     <link rel="icon" href="site-logo.png" type="image/x-icon">
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#1b0b18">
     <link rel="stylesheet" href="css/style.css">
     <meta name="google-site-verification" content="29jYQH7I-XijMOI_iNyQybPdSZh3rv32svQrSun9Cpk" />
+
+    <!-- Open Graph / превью при шаринге в Discord, VK и т.п. -->
+    <meta property="og:type" content="website">
+    <meta property="og:locale" content="ru_RU">
+    <meta property="og:title" content="Интерактивная карта SCP ARC Area-74">
+    <meta property="og:description" content="Интерактивная карта комплекса Area-74, созданная специально для сервера Etern1tyGaming SCP-RP.">
+    <meta property="og:image" content="site-logo.png">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="Интерактивная карта SCP ARC Area-74">
+    <meta name="twitter:description" content="Интерактивная карта комплекса Area-74, созданная специально для сервера Etern1tyGaming SCP-RP.">
+    <meta name="twitter:image" content="site-logo.png">
 </head>
 <body>
     <div id="map-container">
@@ -41,16 +55,24 @@
     <!-- Новая панель навигации -->
     <div id="locations-panel" class="new-panel">
         <!-- Ручка нижнего листа — видна только в мобильной раскладке -->
-        <div class="panel-drag-handle" id="panel-drag-handle"><span></span></div>
+        <button type="button" class="panel-drag-handle" id="panel-drag-handle" aria-label="Свернуть/развернуть список локаций"><span></span></button>
         <div class="panel-header-new">
             <h1 class="panel-title">ARC Area-74 v4et</h1>
-            <button id="toggle-panel" class="toggle-btn-new">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M19 12H5M12 19l-7-7 7-7"/>
-                </svg>
-            </button>
+            <div class="panel-header-actions">
+                <button id="share-view-btn" class="toggle-btn-new" aria-label="Скопировать ссылку на текущий вид" title="Скопировать ссылку">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                    </svg>
+                </button>
+                <button id="toggle-panel" class="toggle-btn-new" aria-label="Свернуть/развернуть панель">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M19 12H5M12 19l-7-7 7-7"/>
+                    </svg>
+                </button>
+            </div>
         </div>
-        
+
         <div class="panel-search">
             <div class="search-icon">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -58,7 +80,7 @@
                     <path d="m21 21-4.3-4.3"/>
                 </svg>
             </div>
-            <input type="text" id="search-input" placeholder="Поиск локаций..." class="search-input">
+            <input type="text" id="search-input" placeholder="Поиск локаций..." class="search-input" aria-label="Поиск локаций">
         </div>
         
         <div class="categories-scroll" id="categories-scroll">
@@ -87,30 +109,33 @@
         </button>
     </div>
     
-    <div id="zoom-controls">
-        <button class="zoom-btn" id="zoom-in">+</button>
-        <button class="zoom-btn" id="zoom-out">-</button>
-        <div id="zoom-level" class="zoom-btn">--</div>
+    <div id="zoom-controls" role="group" aria-label="Управление зумом">
+        <button class="zoom-btn" id="zoom-in" aria-label="Приблизить">+</button>
+        <button class="zoom-btn" id="zoom-out" aria-label="Отдалить">-</button>
+        <div id="zoom-level" class="zoom-btn" aria-hidden="true">--</div>
+        <button class="zoom-btn" id="fullscreen-btn" aria-label="Полноэкранный режим" title="Полноэкранный режим">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+            </svg>
+        </button>
     </div>
-    
-    <div id="floor-controls">
+
+    <div id="floor-controls" role="group" aria-label="Выбор этажа">
         <div class="floor-controls-bg"></div>
-        <button class="floor-btn" data-floor="4">4</button>
-        <button class="floor-btn" data-floor="3">3</button>
-        <button class="floor-btn" data-floor="2">2</button>
-        <button class="floor-btn active" data-floor="1">1</button>
-        <button class="floor-btn" data-floor="0">0</button>
-        <button class="floor-btn" data-floor="-1">-1</button>
-        <button class="floor-btn" data-floor="-2">-2</button>
+        <button class="floor-btn" data-floor="4" aria-label="Этаж 4">4</button>
+        <button class="floor-btn" data-floor="3" aria-label="Этаж 3">3</button>
+        <button class="floor-btn" data-floor="2" aria-label="Этаж 2">2</button>
+        <button class="floor-btn active" data-floor="1" aria-label="Этаж 1" aria-pressed="true">1</button>
+        <button class="floor-btn" data-floor="0" aria-label="Этаж 0">0</button>
+        <button class="floor-btn" data-floor="-1" aria-label="Этаж -1">-1</button>
+        <button class="floor-btn" data-floor="-2" aria-label="Этаж -2">-2</button>
     </div>
 
     <div id="coordinates-display">
         X: 0, Y: 0
     </div>
 
-    <div id="version-info">
-        V 2.3.0
-    </div>
+    <div id="version-info"></div>
 
 
     <!-- Уведомление при запуске -->
