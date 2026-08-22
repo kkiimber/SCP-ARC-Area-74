@@ -34,7 +34,7 @@ const locations = [
 
     { id: 25, name: "Казармы СБ", floor: 1, coordinates: { x: 377, y: 466 }, description: " ", searchTags: "служба безопасности, службы безопасности", category: "common" },
     { id: 26, name: "Казармы ТГ", floor: 1, coordinates: { x: 544, y: 560 }, description: " ", searchTags: "тактическая группа, тактической группа", category: "common" },
-    { id: 27, name: "Кабинет НСС", floor: 1, coordinates: { x: 560, y: 659 }, description: " ", searchTags: "ДЗ, директор зоны, начальник сектора содержания, КБ", category: "common" },
+    { id: 27, name: "Кабинет НС", floor: 1, coordinates: { x: 560, y: 659 }, description: " ", searchTags: "ДЗ, директор зоны, начальник сектора содержания, КБ", category: "common" },
     { id: 28, name: "Комната допроса", floor: 1, coordinates: { x: 583, y: 586 }, description: " ", searchTags: "допросная", category: "common" },
 
     { id: 29, name: "LCZ - HCZ-A №1", floor: 1, coordinates: { x: 292, y: 442 }, description: " ", searchTags: "", category: "checkpoint" },
