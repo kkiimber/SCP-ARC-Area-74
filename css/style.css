@@ -67,53 +67,73 @@ body {
     width: 100%;
     height: 100vh;
     overflow: hidden;
-    /* contain: layout — только layout изолируем, не paint.
-     * contain: strict мешал opacity-переходам между этажами. */
     contain: layout;
 }
 
-.floor-container {
+/* Холст карты: единственный элемент, который двигается и масштабируется.
+ * Размер задаётся через JS (MAP_SIZE x MAP_SIZE). Нет translateZ и постоянного
+ * will-change — иначе браузер растягивал бы готовую картинку вместо перерисовки
+ * вектора, и подписи размывались бы при зуме. will-change включается через JS
+ * только на время перетаскивания. */
+#map-stage {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    pointer-events: none;
+}
+
+/* Два дизайна карты, обычный и "зоны": виден тот, у которого есть .active */
+.map-design,
+.map-layer,
+.map-layer-content {
     position: absolute;
     top: 0;
     left: 0;
     width: 100%;
     height: 100%;
-    /* Управляем видимостью через opacity+visibility, не display.
-     * display:none убирает элемент из render tree и сбрасывает GPU-слой.
-     * visibility:hidden сохраняет геометрию и GPU-слой — переключение мгновенное
-     * и без reflow. Начальное состояние выставляется в JS через initFloorContainers. */
+}
+
+.map-design {
     opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
     transition: opacity 0.5s ease-in-out;
 }
 
-.floor-container.active {
+.map-design.active {
     opacity: 1;
-    visibility: visible;
-    pointer-events: auto;
 }
 
-.floor-svg {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    /* Каждый SVG-слой не должен создавать собственный stacking context */
-    pointer-events: none;
+/* Слой одного этажа. Видны слои от самого нижнего этажа до выбранного —
+ * см. js/map/layers.js. Прозрачные слои браузер не рисует вообще. */
+.map-layer {
+    opacity: 0;
 }
 
-.map-transform-wrapper {
-    position: absolute;
-    top: 0;
-    left: 0;
-    /* Размер задаётся через JS (MAP_SIZE x MAP_SIZE).
-     * Нет translateZ/will-change — браузер не создаёт compositing layer
-     * с фиксированной растеризацией. SVG перерисовывается векторно
-     * при каждом изменении scale → качество идеальное при любом зуме.
-     * will-change включается через JS только во время drag. */
-    transform-origin: 0 0;
+.map-layer.shown {
+    opacity: 1;
+}
+
+/* Плавная смена этажа — только у видимого дизайна, чтобы скрытый не тратил
+ * процессор. Длительность должна совпадать с FLOOR_FADE_MS в js/map/layers.js. */
+.map-design.active .map-layer {
+    transition: opacity 0.5s ease-in-out;
+}
+
+/* ── Отдельные слои для интерфейса ──
+ * will-change: transform держит каждый блок на своём слое: когда меняется карта,
+ * интерфейс не перерисовывается, и наоборот. Для GMod, где всё рисует процессор,
+ * это важно. Раньше ту же роль попутно играл backdrop-filter, но он ещё и
+ * заново размывал фон под каждым блоком на каждом кадре, хотя за почти
+ * непрозрачным фоном размытия не видно. Панель по той же причине сделана
+ * полностью непрозрачной: под ней карту можно вообще не рисовать. */
+.new-panel,
+.new-header,
+.collapsed-panel-new,
+.location-notice,
+#zoom-controls,
+#floor-controls,
+#coordinates-display {
+    will-change: transform;
 }
 
 /* Новые стили для обновленного дизайна */
@@ -127,9 +147,7 @@ body {
     height: 100vh;
     width: var(--panel-width);
     border-right: 1px solid rgba(255, 255, 255, 0.1);
-    background: rgba(27, 11, 24, 0.95);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    background: #1b0b18;
     transition: transform 0.3s ease;
     display: flex;
     flex-direction: column;
@@ -379,6 +397,24 @@ body {
     margin-top: 2px;
 }
 
+/* Поиск: скрыто всё, что не подошло, а свёрнутые категории раскрыты */
+.categories-list .filtered-out {
+    display: none;
+}
+
+.categories-list.searching .category-locations {
+    max-height: none;
+    opacity: 1;
+}
+
+.categories-list.searching .category-header-new {
+    cursor: default;
+}
+
+.categories-list.searching .category-arrow-new {
+    display: none;
+}
+
 /* Стили для переключателя дизайна */
 .design-toggle-container {
     display: flex;
@@ -478,8 +514,6 @@ input:checked + .toggle-slider:before {
     cursor: pointer;
     padding: 10px;
     border-radius: 6px;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
     transition: background-color 0.2s;
 }
 
@@ -492,14 +526,12 @@ input:checked + .toggle-slider:before {
 .category-color-shelter { background-color: #10B981; }
 .category-color-checkpoint { background-color: #F59E0B; }
 .category-color-research { background-color: #EF4444; }
-.category-color-recent { background-color: #A78BFA; }
 
 /* Цвета иконок локаций по категориям */
 .location-icon-common { color: #3B82F6; }
 .location-icon-shelter { color: #10B981; }
 .location-icon-checkpoint { color: #F59E0B; }
 .location-icon-research { color: #EF4444; }
-.location-icon-recent { color: #A78BFA; }
 
 /* Элементы управления картой */
 #zoom-controls {
@@ -524,8 +556,6 @@ input:checked + .toggle-slider:before {
     display: flex;
     align-items: center;
     justify-content: center;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
     border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
@@ -556,8 +586,6 @@ input:checked + .toggle-slider:before {
     display: flex;
     align-items: center;
     justify-content: center;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
     border: 1px solid rgba(255, 255, 255, 0.1);
     transition: all 0.3s ease;
 }
@@ -571,75 +599,39 @@ input:checked + .toggle-slider:before {
     font-weight: bold;
 }
 
-/* Новый стиль для SVG меток */
-.location-marker {
-    fill: #fa005a;
-    stroke: white;
-    filter: drop-shadow(0 0 10px rgba(250, 0, 90, 0.7));
-    transition: all 0.2s ease;
-    cursor: pointer;
+/* Низкое окно. Столбец этажей по центру налезал на кнопки зума ("+" пряталась
+ * под "-2"): ставим его вплотную над ними (210px — зум, 175px — половина
+ * столбца этажей). */
+@media (max-height: 770px) {
+    #floor-controls {
+        top: calc(100vh - 385px);
+    }
 }
 
-.location-marker:hover {
-    transform: scale(1.2);
-    filter: drop-shadow(0 0 15px rgba(250, 0, 90, 1));
+/* Два столбца друг над другом уже не помещаются — ставим рядом */
+@media (max-height: 610px) {
+    #floor-controls {
+        top: 50%;
+    }
+
+    #zoom-controls {
+        right: 60px;
+    }
 }
 
-.location-marker-text {
-    fill: white;
-    font-size: 12px;
-    text-anchor: middle;
-    font-weight: bold;
-    paint-order: stroke;
-    stroke: #000;
-    stroke-width: 3px;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    pointer-events: none;
-    transition: all 0.2s ease;
+@media (max-height: 460px) {
+    .floor-btn,
+    .zoom-btn {
+        height: 32px;
+        margin-top: 3px;
+        margin-bottom: 3px;
+    }
 }
 
-.location-marker-group:hover .location-marker-text {
-    transform: translateY(-5px);
-}
-
-.marker-popup {
-    fill: rgba(0, 0, 0, 0.9);
-    stroke: rgba(255, 255, 255, 0.2);
-    stroke-width: 1;
-    rx: 6;
-    ry: 6;
-    filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.7));
-}
-
-.marker-popup-text {
-    fill: white;
-    font-size: 12px;
-    pointer-events: none;
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-}
-
-.marker-popup-title {
-    font-weight: bold;
-    fill: #fa005a;
-    font-size: 14px;
-}
-
-.marker-popup-desc {
-    font-size: 11px;
-    fill: #cccccc;
-}
-
-.marker-popup-arrow {
-    fill: rgba(0, 0, 0, 0.9);
-    stroke: rgba(255, 255, 255, 0.2);
-    stroke-width: 1;
-}
-
-@keyframes pulse {
-    0% { r: 8; opacity: 1; }
-    50% { r: 12; opacity: 0.7; }
-    100% { r: 8; opacity: 1; }
+/* Встроенный браузер GMod: полного экрана и буфера обмена там нет */
+.in-game #fullscreen-btn,
+.in-game #share-view-btn {
+    display: none;
 }
 
 #map-overlay {
@@ -669,8 +661,6 @@ input:checked + .toggle-slider:before {
     color: white;
     padding: 8px 16px;
     border-radius: 4px;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
     border: 1px solid rgba(255, 255, 255, 0.1);
     font-family: monospace;
     z-index: 100;
@@ -685,64 +675,11 @@ input:checked + .toggle-slider:before {
     z-index: 100;
 }
 
-.hovered-element {
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-}
-
 .no-results {
     text-align: center;
     color: rgba(255,255,255,0.5);
     padding: 20px;
     font-size: 14px;
-}
-
-/* Анимации для смены этажей и дизайна */
-.floor-transition-enter {
-    opacity: 0;
-    z-index: 2;
-}
-
-.floor-transition-enter-active {
-    opacity: 1;
-    transition: opacity 0.5s ease-in-out;
-}
-
-.floor-transition-exit {
-    opacity: 1;
-    z-index: 1;
-}
-
-.floor-transition-exit-active {
-    opacity: 0;
-    transition: opacity 0.5s ease-in-out;
-}
-
-.design-layer {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    transition: opacity 0.5s ease-in-out;
-}
-
-.default-design {
-    opacity: 1;
-    z-index: 1;
-}
-
-.alternative-design {
-    opacity: 0;
-    z-index: 2;
-}
-
-.alternative-design.active {
-    opacity: 1;
-}
-
-.default-design.hidden {
-    opacity: 0;
 }
 
 /* Адаптивность */
@@ -772,8 +709,6 @@ input:checked + .toggle-slider:before {
     border: 1px solid rgba(250, 0, 90, 0.35);
     border-radius: 8px;
     cursor: pointer;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
     transition: border-color 0.2s, background 0.2s;
     padding: 0;
 }
@@ -797,7 +732,6 @@ input:checked + .toggle-slider:before {
     bottom: 0;
     z-index: 500;
     background: rgba(0, 0, 0, 0.65);
-    /* backdrop-filter убран — не поддерживается в старых Chromium (GMod) */
     opacity: 0;
     visibility: hidden;
     transition: opacity 0.25s ease, visibility 0.25s ease;
@@ -937,8 +871,6 @@ input:checked + .toggle-slider:before {
     background: rgba(27, 11, 24, 0.95);
     border: 1px solid rgba(250, 0, 90, 0.3);
     border-radius: 10px;
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
     box-shadow: 0 4px 20px rgba(0,0,0,0.5), 0 0 12px rgba(250, 0, 90, 0.1);
     animation: notice-in 0.35s cubic-bezier(0.34,1.56,0.64,1) both;
     white-space: nowrap;
@@ -1123,5 +1055,12 @@ input:checked + .toggle-slider:before {
         width: 36px;
         height: 36px;
         margin: 4px;
+    }
+}
+
+/* Низкий экран телефона: столбцы этажей и зума не помещаются друг над другом */
+@media (max-width: 768px) and (max-height: 664px) {
+    #zoom-controls {
+        right: 52px;
     }
 }

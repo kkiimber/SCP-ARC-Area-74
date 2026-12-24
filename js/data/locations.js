@@ -3,6 +3,18 @@
 // searchTags — скрытое поле для поиска: список ключевых слов через запятую
 // (например "тг, Тактическая группа, увольнительная"). Никогда не отображается в UI,
 // но участвует в поиске наравне с name/description (см. js/ui/search.js).
+// Регистр, пробелы, дефисы и ё/е поиск не различает: отдельно писать
+// "scp096" или "пес" не нужно.
+
+// Категории — в том порядке, в котором они идут в списке. По названию категории
+// и её searchTags поиск находит все её локации разом. Цвета — в css/style.css,
+// классы .category-color-<id> и .location-icon-<id>.
+const locationCategories = [
+    { id: "common", name: "Общие помещения", searchTags: "" },
+    { id: "shelter", name: "Шелтеры", searchTags: "убежища, укрытия" },
+    { id: "checkpoint", name: "Чекпоинты", searchTags: "кпп, чек, пропускной пункт" },
+    { id: "research", name: "Объекты SCP", searchTags: "" },
+];
 
 const locations = [
     { id: 1, name: "SCP-012", floor: 1, coordinates: { x: 417.5, y: 492 }, description: "Скверная мелодия", searchTags: "манускрипт, страница, ноты", category: "research" },

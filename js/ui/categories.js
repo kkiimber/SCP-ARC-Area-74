@@ -1,5 +1,4 @@
-// Рендер списка категорий/локаций в боковой панели, их сворачивание
-// и блок "Недавние" (последние просмотренные локации, localStorage).
+// Рендер списка категорий/локаций в боковой панели и их сворачивание.
 //
 // DOM строится через createElement/textContent, а не innerHTML — данные
 // локаций (name/description) не должны интерполироваться в HTML-строки:
@@ -13,7 +12,7 @@ function createSVGElement(tag, attrs) {
     return el;
 }
 
-function createLocationItemElement(location, iconColorClass) {
+function createLocationItemElement(location, categoryId) {
     const item = document.createElement('div');
     item.className = 'location-item-new';
     item.dataset.id = location.id;
@@ -22,7 +21,7 @@ function createLocationItemElement(location, iconColorClass) {
     item.setAttribute('aria-label', location.name);
 
     const icon = createSVGElement('svg', {
-        class: `location-icon ${iconColorClass}`, width: '16', height: '16',
+        class: `location-icon location-icon-${categoryId}`, width: '16', height: '16',
         viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2'
     });
     icon.appendChild(createSVGElement('path', { d: 'M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z' }));
@@ -68,7 +67,7 @@ function createCategoryGroupElement(category, categoryLocations) {
     header.setAttribute('aria-expanded', String(!isCollapsed));
 
     const dot = document.createElement('div');
-    dot.className = `category-dot ${category.color}`;
+    dot.className = `category-dot category-color-${category.id}`;
 
     const nameSpan = document.createElement('span');
     nameSpan.className = 'category-name';
@@ -94,7 +93,7 @@ function createCategoryGroupElement(category, categoryLocations) {
     locationsWrap.dataset.category = category.id;
 
     categoryLocations.forEach(location => {
-        locationsWrap.appendChild(createLocationItemElement(location, category.iconColor));
+        locationsWrap.appendChild(createLocationItemElement(location, category.id));
     });
 
     group.appendChild(header);
@@ -103,10 +102,7 @@ function createCategoryGroupElement(category, categoryLocations) {
 }
 
 // Вешает обработчики клика И клавиатуры (Enter/Space) на заголовок категории
-// и на все элементы локаций ВНУТРИ конкретной group-обёртки. Точечно, а не
-// глобальным querySelectorAll по всему списку — иначе при точечном
-// перерисовывании одной секции (см. renderRecentCategory) обработчики на
-// остальных, нетронутых категориях навешивались бы повторно при каждом вызове.
+// и на все её локации
 function attachCategoryGroupHandlers(groupEl) {
     const header = groupEl.querySelector('.category-header-new');
     if (header) {
@@ -133,13 +129,10 @@ function attachCategoryGroupHandlers(groupEl) {
     });
 }
 
-// Historically attached handlers globally after a full re-render; теперь
-// рендер точечный (attachCategoryGroupHandlers), а эта функция ничего не
-// делает — оставлена как no-op, чтобы не трогать вызов из js/main.js.
-function setupCategories() {}
-
 // Переключение категории
 function toggleCategory(category) {
+    if (searchQuery) return; // при поиске все найденные категории раскрыты
+
     if (collapsedCategories.has(category)) {
         collapsedCategories.delete(category);
     } else {
@@ -163,93 +156,14 @@ function updateCategoryDisplay(category) {
     }
 }
 
-// ── Недавние локации (localStorage) ──────────────────────────────
-// RECENT_LOCATIONS_KEY/RECENT_LOCATIONS_MAX — см. js/state.js.
-
-function getRecentLocations() {
-    let ids;
-    try {
-        ids = JSON.parse(localStorage.getItem(RECENT_LOCATIONS_KEY) || '[]');
-    } catch (e) {
-        ids = [];
-    }
-    if (!Array.isArray(ids)) return [];
-
-    // Сохраняем порядок (самая свежая — первая) и отбрасываем id, которых
-    // больше нет в данных (например, локацию удалили из locations.js)
-    return ids
-        .map(id => locations.find(l => l.id === id))
-        .filter(Boolean);
-}
-
-function addToRecentLocations(locationId) {
-    let ids;
-    try {
-        ids = JSON.parse(localStorage.getItem(RECENT_LOCATIONS_KEY) || '[]');
-    } catch (e) {
-        ids = [];
-    }
-    if (!Array.isArray(ids)) ids = [];
-
-    ids = ids.filter(id => id !== locationId);
-    ids.unshift(locationId);
-    ids = ids.slice(0, RECENT_LOCATIONS_MAX);
-
-    try {
-        localStorage.setItem(RECENT_LOCATIONS_KEY, JSON.stringify(ids));
-    } catch (e) {
-        return; // localStorage недоступен (приватный режим и т.п.) — просто не сохраняем историю
-    }
-
-    renderRecentCategory();
-}
-
-// Перестраивает ТОЛЬКО секцию "Недавние", не трогая остальные категории —
-// чтобы не сбрасывать их свёрнутое состояние/скролл при каждом переходе.
-function renderRecentCategory() {
-    const categoriesList = document.getElementById('categories-list');
-    if (!categoriesList) return;
-
-    const existingHeader = categoriesList.querySelector('.category-header-new[data-category="recent"]');
-    const existingGroup = existingHeader ? existingHeader.closest('.category-group') : null;
-    if (existingGroup) existingGroup.remove();
-
-    const recentLocations = getRecentLocations();
-    if (!recentLocations.length) return;
-
-    const group = createCategoryGroupElement(
-        { id: 'recent', name: 'Недавние', color: 'category-color-recent', iconColor: 'location-icon-recent' },
-        recentLocations
-    );
-    categoriesList.insertBefore(group, categoriesList.firstChild);
-    attachCategoryGroupHandlers(group);
-}
-
 // Рендер списка категорий/локаций в #categories-list на основе массива locations
-function migrateToNewStructure() {
-    const categories = [
-        { id: 'common', name: 'Общие помещения', color: 'category-color-common', iconColor: 'location-icon-common' },
-        { id: 'shelter', name: 'Шелтеры', color: 'category-color-shelter', iconColor: 'location-icon-shelter' },
-        { id: 'checkpoint', name: 'Чекпоинты', color: 'category-color-checkpoint', iconColor: 'location-icon-checkpoint' },
-        { id: 'research', name: 'Объекты SCP', color: 'category-color-research', iconColor: 'location-icon-research' }
-    ];
-
+function renderCategories() {
     const categoriesList = document.getElementById('categories-list');
     if (!categoriesList) return;
 
     categoriesList.innerHTML = ''; // только очистка, без интерполяции данных — безопасно
 
-    const recentLocations = getRecentLocations();
-    if (recentLocations.length) {
-        const recentGroup = createCategoryGroupElement(
-            { id: 'recent', name: 'Недавние', color: 'category-color-recent', iconColor: 'location-icon-recent' },
-            recentLocations
-        );
-        categoriesList.appendChild(recentGroup);
-        attachCategoryGroupHandlers(recentGroup);
-    }
-
-    categories.forEach(category => {
+    locationCategories.forEach(category => {
         const categoryLocations = locations.filter(loc => loc.category === category.id);
         const group = createCategoryGroupElement(category, categoryLocations);
         categoriesList.appendChild(group);

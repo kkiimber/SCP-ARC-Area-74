@@ -10,38 +10,31 @@ let currentTransform = {
 };
 let isDragging = false;
 let lastMousePosition = { x: 0, y: 0 };
-let isAnimating = false;
-let animationFrameId = null;
+let isAnimating = false; // идёт перелёт камеры (см. animateCamera в js/map/render.js)
 let containerSize = { width: 0, height: 0 };
-let activeMarkers = new Map();
-let activePopup = null;
 
-// Кэш DOM-элементов трансформируемых обёрток (заполняется при initFloorContainers)
-// Ключ: строка floor, значение: div-обёртка с will-change: transform
-const floorWrappers = new Map();
+// Карта стоит в исходном положении — вписана в экран целиком. Пока это так,
+// она заново вписывается при любом изменении окна или панели (см. updateView
+// в js/map/render.js). Сбрасывается, как только пользователь сдвинул карту.
+let isViewFitted = true;
 
 // ID pending RAF-запроса для drag (чтобы не накапливать лишние кадры)
 let dragRafId = null;
 
-// MAP_SIZE — размер виртуального холста карты в пикселях.
-// SVG (<img>) рендерится именно в этом разрешении при CSS scale=1.
-// Это гарантирует высокое качество при любом приближении —
-// браузер масштабирует уже высококачественный растр, а не мелкий.
-// MAP_SIZE: размер виртуального холста. 2000px = баланс между
-// качеством при зуме и размером GPU-текстуры при отдалении.
+// MAP_SIZE — сторона виртуального холста карты в пикселях при scale = 1.
+// На чёткость не влияет: слои векторные и рисуются под текущий масштаб.
+// Менять нельзя без пересчёта координат: к нему привязан targetScale перелёта.
 const MAP_SIZE = 2000;
-let MIN_SCALE = 0.05;    // задаётся динамически в resetViewToCenter = fitScale
+let MIN_SCALE = 0.05;    // задаётся в updateView: холст целиком в видимой области
 const MAX_SCALE = 50.0;  // максимальный зум
-const ZOOM_SENSITIVITY = 0.12;
-let baseScale = 1; // масштаб при котором карта вписана в экран (= 5% в шкале)
+let baseScale = 1;       // масштаб, который в шкале зума показан как 5%
 
 // Новое состояние
 let searchQuery = '';
 let isPanelOpen = true;
 let collapsedCategories = new Set();
-let selectionTimers = new Map();
+let selectionTimerId = null; // снимает подсветку выбранной локации в списке
 let useAlternativeDesign = false; // Новое состояние для альтернативного дизайна
-let floorTransitionInProgress = false; // Флаг для отслеживания анимации перехода
 
 // DOM Elements
 const mapContainer = document.getElementById('map-container');
@@ -53,6 +46,10 @@ const floorBtns = document.querySelectorAll('.floor-btn');
 // Версия сайта — единственное место, где она задаётся. index.html не
 // содержит её текстом, main.js подставляет в #version-info при старте.
 const SITE_VERSION = '2.3.1';
+
+// Сайт открыт во встроенном браузере Garry's Mod (вкладка в Q-меню).
+// Игра сама дописывает эти метки в User-Agent.
+const IS_IN_GAME = /GMod\/|Valve Source Client/.test(navigator.userAgent);
 
 // Читает числовое значение CSS custom property (в пикселях) из :root.
 // Используется, чтобы PANEL_WIDTH/SHEET_PEEK не дублировались вручную
@@ -66,10 +63,6 @@ function readCSSPixelVar(varName, fallback) {
 // Ширина панели локаций — читается из --panel-width в css/style.css (:root).
 const PANEL_WIDTH = readCSSPixelVar('--panel-width', 320);
 
-// Флаг: первый вызов updatePanelVisibility при инициализации —
-// не анимируем, т.к. resetViewToCenter ещё не выполнился.
-let panelInitialized = false;
-
 // ── Инерция ──────────────────────────────────────────────────
 // История хранит АБСОЛЮТНЫЕ позиции {x, y, t} начиная с mousedown.
 // Это ключевое отличие от {dx,dy}: при коротком касании (1-2 mousemove)
@@ -81,7 +74,7 @@ const pointerHistory = []; // { x, y, t } — абсолютные позици�
 let velocityX = 0;
 let velocityY = 0;
 let lastDragTime = 0;
-let inertiaRafId = null;
+let glideTimerId = null; // карта докатывается сама: инерция или возврат к границам
 
 // Накопленный delta для дросселирования колеса
 let wheelAccum = 0;
@@ -110,16 +103,6 @@ const SHEET_FULL_RATIO = 0.85;
 
 let sheetState = 'collapsed'; // 'collapsed' | 'half' | 'full' — актуально только в мобильной раскладке
 
-// Пользователь уже сам подвигал/приблизил карту — как только это произошло,
-// автоподгонка вида при изменении размеров контейнера (см. observeContainerResize
-// в js/map/render.js) перестаёт срабатывать, чтобы не сбрасывать текущий вид.
-let hasUserInteracted = false;
-
 // id локации, подсвеченной в списке в данный момент (или null) — читает
 // кнопка "поделиться ссылкой" (js/main.js), чтобы знать, на что ссылаться.
 let selectedLocationId = null;
-
-// ── Недавно просмотренные локации ────────────────────────────────
-// Хранится в localStorage как JSON-массив id, самый свежий — первым.
-const RECENT_LOCATIONS_KEY = 'arc74_recent_locations';
-const RECENT_LOCATIONS_MAX = 5;

@@ -1,30 +1,32 @@
 // Ввод пользователя: зум (кнопки/колесо), перетаскивание, инерция, границы карты.
 
 // Zoom functions
+
+// Меняет масштаб так, чтобы точка (x, y) экрана осталась на месте
+function zoomAt(x, y, scale) {
+    const newScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale));
+    const scaleFactor = newScale / currentTransform.scale;
+    if (scaleFactor === 1) return;
+
+    isViewFitted = false;
+    currentTransform.x = x - (x - currentTransform.x) * scaleFactor;
+    currentTransform.y = y - (y - currentTransform.y) * scaleFactor;
+    currentTransform.scale = newScale;
+    applyTransform();
+}
+
 function zoom(direction) {
     if (isAnimating) return;
-    hasUserInteracted = true;
+    cancelGlide();
     const step = currentTransform.scale * 0.1; // 10% of current scale
-    let newScale = currentTransform.scale + (direction * step);
-
-    // Limit zoom range (1.0-20.0)
-    newScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, newScale));
     // Зум относительно визуального центра (с учётом панели)
-    const zoomCenter = getEffectiveCenter();
-    const scaleFactor = newScale / currentTransform.scale;
-    currentTransform.x = zoomCenter.x - (zoomCenter.x - currentTransform.x) * scaleFactor;
-    currentTransform.y = zoomCenter.y - (zoomCenter.y - currentTransform.y) * scaleFactor;
-
-    currentTransform.scale = newScale;
-
-    applyTransform();
-    zoomLevel.textContent = `${Math.round(newScale / baseScale * 5)}%`;
+    const center = getEffectiveCenter();
+    zoomAt(center.x, center.y, currentTransform.scale + (direction * step));
 }
 
 function handleWheel(e) {
     if (isAnimating) return;
     e.preventDefault();
-    hasUserInteracted = true;
 
     // Запоминаем позицию мыши от последнего события
     const rect = mapContainer.getBoundingClientRect();
@@ -41,21 +43,10 @@ function handleWheel(e) {
     if (!wheelRafId) {
         wheelRafId = requestAnimationFrame(() => {
             if (!isAnimating && wheelAccum !== 0) {
-                const direction = wheelAccum < 0 ? 1 : -1;
+                cancelGlide();
                 // Чувствительность: 10% за одно "событие" (~120 пикселей delta)
-                const zoomFactor = Math.pow(1.1, Math.abs(wheelAccum) / 120);
-                let newScale = direction > 0
-                    ? currentTransform.scale * zoomFactor
-                    : currentTransform.scale / zoomFactor;
-                newScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, newScale));
-
-                const scaleFactor = newScale / currentTransform.scale;
-                currentTransform.x = wheelMouseX - (wheelMouseX - currentTransform.x) * scaleFactor;
-                currentTransform.y = wheelMouseY - (wheelMouseY - currentTransform.y) * scaleFactor;
-                currentTransform.scale = newScale;
-
-                applyTransform();
-                zoomLevel.textContent = `${Math.round(newScale / baseScale * 5)}%`;
+                const zoomFactor = Math.pow(1.1, -wheelAccum / 120);
+                zoomAt(wheelMouseX, wheelMouseY, currentTransform.scale * zoomFactor);
             }
             wheelAccum = 0;
             wheelRafId = null;
@@ -63,30 +54,44 @@ function handleWheel(e) {
     }
 }
 
-// Прерывает активную CSS-инерцию без телепортации.
-// Читает реальную визуальную позицию wrapper-а из computed style
-// и записывает в currentTransform — карта остаётся там где была.
-function cancelInertia() {
-    if (!inertiaRafId) return;
-    clearTimeout(inertiaRafId);
-    inertiaRafId = null;
+// ── Докат карты ───────────────────────────────────────────────
+// Карта доезжает до точки (x, y) сама: инерция после броска или возврат
+// в границы. Это один вызов CSS transition — браузер анимирует его на
+// compositor thread, 0 JS-кадров, работает одинаково при любом FPS (GMod/WebView).
+function glideTo(x, y, durationMs) {
+    // GPU-слой на время анимации: браузер двигает текстуру без перерисовки SVG
+    setDragWillChange(true);
+    setStageTransition(`transform ${durationMs}ms cubic-bezier(0.25,0.46,0.45,0.94)`);
+    currentTransform.x = x;
+    currentTransform.y = y;
+    applyTransform();
 
-    // CSS transition ещё идёт — wrapper визуально на полпути.
-    // currentTransform уже содержит КОНЕЧНУЮ позицию симуляции.
-    // Читаем фактическую матрицу трансформации в момент прерывания.
-    const anyWrapper = floorWrappers.values().next().value;
-    if (anyWrapper) {
-        const m = new DOMMatrix(getComputedStyle(anyWrapper).transform);
-        // m.e = translateX, m.f = translateY, m.a = scaleX (= scaleY для uniform scale)
-        if (isFinite(m.e) && isFinite(m.f) && m.a > 0) {
-            currentTransform.x     = m.e;
-            currentTransform.y     = m.f;
-            currentTransform.scale = m.a;
-        }
+    // По завершении — снимаем GPU-слой (качество восстанавливается)
+    glideTimerId = setTimeout(stopGlide, durationMs + 32);
+}
+
+function stopGlide() {
+    clearTimeout(glideTimerId);
+    glideTimerId = null;
+    setStageTransition('');
+    setDragWillChange(false);
+}
+
+// Прерывает докат без телепортации: currentTransform уже содержит КОНЕЧНУЮ
+// позицию, а визуально холст на полпути. Читаем фактическую матрицу
+// трансформации и записываем в currentTransform — карта остаётся там, где была.
+function cancelGlide() {
+    if (!glideTimerId) return;
+
+    const m = new DOMMatrix(getComputedStyle(mapStage).transform);
+    // m.e = translateX, m.f = translateY, m.a = scaleX (= scaleY для uniform scale)
+    if (isFinite(m.e) && isFinite(m.f) && m.a > 0) {
+        currentTransform.x     = m.e;
+        currentTransform.y     = m.f;
+        currentTransform.scale = m.a;
     }
 
-    setWrapperTransition('');   // убираем transition
-    setDragWillChange(false);
+    stopGlide();
     applyTransform();           // фиксируем прочитанную позицию
 }
 
@@ -95,7 +100,7 @@ function startDrag(e) {
     if (isAnimating) return;
     if (e.button !== 0) return;
     // Прерываем инерцию при новом захвате
-    cancelInertia();
+    cancelGlide();
     velocityX = 0; velocityY = 0;
     pointerHistory.length = 0;
     isDragging = true;
@@ -111,29 +116,14 @@ function startDrag(e) {
 // Карта не может уйти дальше чем на MAP_SIZE*0.5 за пределы экрана.
 // При нарушении границы — анимированный возврат.
 function getBounds() {
-    const cw = mapContainer.clientWidth;
-    const ch = mapContainer.clientHeight;
-    const s  = currentTransform.scale;
-    const mapW = MAP_SIZE * s;
-    const mapH = MAP_SIZE * s;
-    const pad  = MAP_SIZE * 0.5 * s;
+    const area = getVisibleArea();
+    const mapSize = MAP_SIZE * currentTransform.scale;
+    const pad = mapSize * 0.5;
 
-    // Мобильная раскладка: нижний лист занимает низ экрана, а не левый край
-    if (isMobileLayout()) {
-        return {
-            minX: cw - mapW - pad,
-            maxX: pad,
-            minY: (ch - SHEET_PEEK) - mapH - pad,
-            maxY: pad,
-        };
-    }
-
-    // Левая граница сдвигается на ширину панели — карта не уходит под неё
-    const panelOffset = isPanelOpen ? PANEL_WIDTH : 0;
     return {
-        minX: panelOffset + (cw - panelOffset) - mapW - pad,
-        maxX: panelOffset + pad,
-        minY: ch - mapH - pad,
+        minX: area.left + area.width - mapSize - pad,
+        maxX: area.left + pad,
+        minY: area.height - mapSize - pad,
         maxY: pad,
     };
 }
@@ -146,28 +136,10 @@ function clampToBounds(x, y) {
     };
 }
 
-function isOutOfBounds() {
-    const b = getBounds();
-    return currentTransform.x < b.minX || currentTransform.x > b.maxX ||
-           currentTransform.y < b.minY || currentTransform.y > b.maxY;
-}
-
-// Возврат в границы — CSS transition на compositor thread.
-// Не зависит от FPS, работает в GMod/WebView.
-function animateReturnToBounds() {
+function returnToBounds() {
     const clamped = clampToBounds(currentTransform.x, currentTransform.y);
     if (clamped.x === currentTransform.x && clamped.y === currentTransform.y) return;
-
-    setDragWillChange(true);
-    setWrapperTransition('transform 380ms cubic-bezier(0.25,0.46,0.45,0.94)');
-    currentTransform.x = clamped.x;
-    currentTransform.y = clamped.y;
-    applyTransform();
-
-    setTimeout(function() {
-        setWrapperTransition('');
-        setDragWillChange(false);
-    }, 400);
+    glideTo(clamped.x, clamped.y, 380);
 }
 
 function drag(e) {
@@ -186,6 +158,7 @@ function drag(e) {
         pointerHistory.shift();
     }
 
+    isViewFitted = false;
     currentTransform.x += dx;
     currentTransform.y += dy;
     lastMousePosition = { x: e.clientX, y: e.clientY };
@@ -199,12 +172,17 @@ function drag(e) {
     }
 }
 
-function endDrag(e) {
+// Отпускает карту без инерции
+function releaseDrag() {
     if (!isDragging) return;
     isDragging = false;
     setDragWillChange(false);
     document.getElementById('map-overlay').style.cursor = 'grab';
-    cancelInertia();
+}
+
+function endDrag(e) {
+    if (!isDragging) return;
+    releaseDrag();
 
     const now2 = performance.now();
     // Финальная позиция: из события mouseup если есть, иначе из последнего drag
@@ -242,15 +220,13 @@ function endDrag(e) {
     // Минимальный порог: < 50 px/сек = случайный микросдвиг
     if (speed < 50) {
         velocityX = 0; velocityY = 0;
-        animateReturnToBounds();
+        returnToBounds();
         return;
     }
 
     // Симулируем затухание численно — чистый JS, без DOM.
     // Находим конечную точку и длительность ЗАРАНЕЕ,
-    // затем делаем один вызов CSS transition.
-    // Браузер анимирует на compositor thread — 0 JS-кадров во время броска,
-    // работает одинаково при любом FPS.
+    // затем делаем один вызов CSS transition (glideTo).
     const FRICTION_PER_SEC = 0.002;
     const STOP_PX_SEC = 30;
     const SIM_STEP_MS = 16;
@@ -267,20 +243,7 @@ function endDrag(e) {
     }
     const endPos = clampToBounds(simX, simY);
 
-    // GPU-слой на время анимации: браузер двигает текстуру без перерисовки SVG
-    setDragWillChange(true);
-    setWrapperTransition('transform ' + simMs + 'ms cubic-bezier(0.25,0.46,0.45,0.94)');
-    currentTransform.x = endPos.x;
-    currentTransform.y = endPos.y;
-    applyTransform();
-
-    // По завершении — снимаем GPU-слой (качество восстанавливается)
-    inertiaRafId = setTimeout(function() {
-        inertiaRafId = null;
-        setWrapperTransition('');
-        setDragWillChange(false);
-        velocityX = 0; velocityY = 0;
-    }, simMs + 32);
+    glideTo(endPos.x, endPos.y, simMs);
 }
 
 // ── Мультитач: pinch-zoom и маршрутизация Pointer Events ────────────
@@ -305,32 +268,24 @@ function getPinchMidpoint() {
 
 function startPinch() {
     isPinching = true;
-    isDragging = false;
-    cancelInertia();
+    // Первый палец уже начал drag и включил will-change. При зуме с ним браузер
+    // растягивал бы готовую картинку, и подписи были бы размыты
+    releaseDrag();
+    cancelGlide();
     pinchStartDistance = getPinchDistance();
     pinchStartScale = currentTransform.scale;
 }
 
 function updatePinch() {
-    if (!isPinching || pinchStartDistance < 1) return;
+    if (!isPinching || isAnimating || pinchStartDistance < 1) return;
     const dist = getPinchDistance();
     const mid = getPinchMidpoint();
 
-    let newScale = pinchStartScale * (dist / pinchStartDistance);
-    newScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, newScale));
-
-    const scaleFactor = newScale / currentTransform.scale;
-    currentTransform.x = mid.x - (mid.x - currentTransform.x) * scaleFactor;
-    currentTransform.y = mid.y - (mid.y - currentTransform.y) * scaleFactor;
-    currentTransform.scale = newScale;
-
-    applyTransform();
-    zoomLevel.textContent = `${Math.round(newScale / baseScale * 5)}%`;
+    zoomAt(mid.x, mid.y, pinchStartScale * (dist / pinchStartDistance));
 }
 
 function handlePointerDown(e) {
     if (isAnimating) return;
-    hasUserInteracted = true;
 
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (e.target.setPointerCapture) {
@@ -366,6 +321,7 @@ function handlePointerUp(e) {
             const remaining = activePointers.values().next().value;
             if (remaining) {
                 isDragging = true;
+                setDragWillChange(true);
                 lastMousePosition = { x: remaining.x, y: remaining.y };
                 lastDragTime = performance.now();
                 pointerHistory.length = 0;
